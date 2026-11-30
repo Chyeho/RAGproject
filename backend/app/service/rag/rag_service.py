@@ -67,6 +67,34 @@ class RagSummarizeService(object):
             {"input": query, "history": history_messages, "context": format_document(docs)}
         )
 
+    async def astream_answer(self, query: str, docs: list[Document], session_id: str | None = None,
+                             write_history: bool = True):
+        '''流式生成回答：逐段 yield 文本增量，结束后统一写回会话历史
+
+        用 chain.astream 替换 invoke，链尾部是 StrOutputParser，因此每段都是 str。
+        历史写入放在 finally：即使下游（浏览器）中途断开，已生成的部分也会落历史，
+        避免会话里出现"用户问了但助手没回答"的空洞。
+        '''
+        if not session_id:
+            session_id = rag_conf["session_config"]["configurable"]["session_id"]
+        history_obj = get_chat_history(session_id)
+        history_messages = history_obj.messages
+
+        collected: list[str] = []
+        try:
+            async for piece in self.chain.astream(
+                {"input": query, "history": history_messages, "context": format_document(docs)}
+            ):
+                if piece:
+                    collected.append(piece)
+                    yield piece
+        finally:
+            if write_history and collected and history_obj is not None:
+                history_obj.add_messages([
+                    HumanMessage(content=query),
+                    AIMessage(content="".join(collected)),
+                ])
+
     def summarize(self, query: str, docs: list[Document], session_id: str | None = None,
                   write_history: bool = False) -> str:
         '''对给定文档生成总结回答（ReAct 工具调用默认不写会话历史）

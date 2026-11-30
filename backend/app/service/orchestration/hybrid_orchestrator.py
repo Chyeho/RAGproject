@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 '''混合编排入口：配置开关 → 规则路由 → RAG 直调 / ReAct → 降级 → trace'''
+import asyncio
 import threading
 from dataclasses import dataclass, field
 
@@ -125,6 +126,111 @@ class HybridOrchestrator:
 
         answer = "复杂问题分析失败，请稍后重试或简化问题。"
         return OrchestrationResult(answer, [], self.recorder.finish(trace, "react_failed"))
+
+    # ------------------------------------------------------------------
+    # 流式通道（SSE）：判定逻辑与 answer() 完全一致，只是把"一次返回"拆成事件
+    # ------------------------------------------------------------------
+    async def answer_stream(self, query: str, session_id: str | None = None):
+        '''流式问答入口：异步生成器，逐条 yield 事件
+
+        事件类型：
+            {"type": "status",    "stage": "retrieving" | "react"}  阶段提示
+            {"type": "documents", "documents": [Document, ...]}     本次检索命中的文档
+            {"type": "token",     "t": "文本增量"}                  正文增量
+            {"type": "done",      "answer": str, "documents": [...], "trace": dict}
+
+        设计取舍：ReAct 通道要等工具调用全部结束才能成文，无法逐 token 流式，
+        因此先推 status 事件让前端有反馈，再把最终答案作为单个 token 推出去，
+        前端表现与直调通道一致（引用/正文/结束三类事件齐全）。
+        '''
+        trace = self.recorder.start(query)
+
+        # 总开关关闭：行为与改造前一致，全部走流式直调
+        if not bool(hybrid_conf.get("ENABLE_HYBRID_ROUTER", False)):
+            trace.route = DIRECT
+            trace.route_reason = "ENABLE_HYBRID_ROUTER=false，全部走 RAG 直调"
+            async for event in self._stream_direct(query, session_id, trace, "rag_direct"):
+                yield event
+            return
+
+        # 非业务问题直达：跳过检索与规则路由（无文档，纯聊天模型流式输出）
+        if is_non_business(query):
+            trace.route = NON_BUSINESS
+            trace.route_reason = "非业务问题直达：跳过检索与规则路由"
+            async for event in self._stream_direct(query, session_id, trace, "direct_llm",
+                                                    skip_retrieval=True):
+                yield event
+            return
+
+        decision = self._get_router().route(query)
+        trace.set_route(decision)
+
+        if decision.route == DIRECT:
+            async for event in self._stream_direct(query, session_id, trace, "rag_direct"):
+                yield event
+            return
+
+        # 复杂通道：工具调用阶段不可流式，先给阶段提示
+        yield {"type": "status", "stage": "react"}
+        react_result = await asyncio.to_thread(self._get_react().run, query, session_id)
+        for step in react_result.steps:
+            trace.add_step(
+                step=step.get("step", 0), thought=step.get("thought", ""),
+                action=step.get("action", ""), action_input=step.get("action_input", {}),
+                observation=step.get("observation", {}), elapsed_ms=step.get("elapsed_ms", 0),
+            )
+        trace.add_tool_call(react_result.tool_calls)
+
+        if react_result.ok:
+            _write_history(session_id, query, react_result.answer)
+            docs = _dedup_documents(react_result.documents)
+            yield {"type": "documents", "documents": docs}
+            yield {"type": "token", "t": react_result.answer}
+            yield {
+                "type": "done",
+                "answer": react_result.answer,
+                "documents": docs,
+                "trace": self.recorder.finish(trace, "react"),
+            }
+            return
+
+        # 降级：默认回 RAG 直调，用户无感
+        trace.mark_fallback(react_result.fallback_reason or "unknown")
+        logger.warning(f"[编排]ReAct 失败，降级 RAG 直调，原因：{trace.fallback_reason}")
+        if bool(hybrid_conf.get("ENABLE_REACT_FALLBACK", True)):
+            async for event in self._stream_direct(query, session_id, trace,
+                                                   "rag_direct_fallback"):
+                yield event
+            return
+
+        answer = "复杂问题分析失败，请稍后重试或简化问题。"
+        yield {"type": "done", "answer": answer, "documents": [],
+               "trace": self.recorder.finish(trace, "react_failed")}
+
+    async def _stream_direct(self, query: str, session_id: str | None, trace,
+                             source: str, skip_retrieval: bool = False):
+        '''RAG 直调通道的流式实现：检索 → 推文档 → 逐 token 推正文 → 结束'''
+        rag = self._rag_getter()
+        docs: list = []
+        if not skip_retrieval:
+            yield {"type": "status", "stage": "retrieving"}
+            # 检索链路是同步的（Qdrant / BM25 / 精排），必须丢线程池，否则阻塞事件循环
+            docs = await asyncio.to_thread(rag.retrieve, query)
+            yield {"type": "documents", "documents": docs}
+
+        parts: list[str] = []
+        async for piece in rag.astream_answer(query, docs, session_id, write_history=True):
+            if not piece:
+                continue
+            parts.append(piece)
+            yield {"type": "token", "t": piece}
+
+        yield {
+            "type": "done",
+            "answer": "".join(parts),
+            "documents": docs,
+            "trace": self.recorder.finish(trace, source),
+        }
 
 
 def _write_history(session_id: str | None, query: str, answer: str) -> None:
