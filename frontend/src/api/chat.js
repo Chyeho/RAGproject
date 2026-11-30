@@ -3,6 +3,7 @@
  * 函数签名与返回结构与 mock 阶段保持一致，页面无需改动
  */
 import request from './request'
+import { getToken } from '../utils/auth'
 
 /** 获取会话列表 GET /api/chat/conversations */
 export async function listConversations() {
@@ -30,16 +31,67 @@ export async function clearMessages(conversationId) {
 }
 
 /**
- * 发送消息 POST /api/chat/messages（非流式）
- * 用户消息由后端入库，本接口仅返回 AI 消息对象（含引用来源）
- * @returns {{aiMessage: object}}
+ * 发送消息（流式，SSE）POST /api/chat/messages/stream
+ *
+ * axios 会把响应读完才返回，无法逐段消费，因此这里改用 fetch + ReadableStream 手动解析 SSE。
+ * 事件类型：status / citations / token / done / error，通过 onEvent 回调抛出。
+ *
+ * @param {object}   params
+ * @param {number}   params.conversationId 会话 ID
+ * @param {string}   params.content        提问内容
+ * @param {Function} params.onEvent        (payload) => void，收到一条事件即回调
+ * @param {AbortSignal} [params.signal]    可选，用于中途取消（用户点停止/切页面）
  */
-export async function sendMessage({ conversationId, content }) {
-  // AI 问答耗时远高于普通接口（本地模式生成较慢），单独放宽超时到 5 分钟
-  const aiMessage = await request.post(
-    '/chat/messages',
-    { conversationId, content },
-    { timeout: 300000 }
-  )
-  return { aiMessage }
+export async function sendMessageStream({ conversationId, content, onEvent, signal }) {
+  const token = getToken()
+  const resp = await fetch('/api/chat/messages/stream', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify({ conversationId, content }),
+    signal,
+  })
+
+  // 后端在参数校验失败时返回普通 JSON（非流），这里统一处理
+  const contentType = resp.headers.get('content-type') || ''
+  if (!contentType.includes('text/event-stream')) {
+    let message = `请求失败（HTTP ${resp.status}）`
+    try {
+      const body = await resp.json()
+      message = body.message || message
+      if (body.code === 3001) {
+        window.location.href = '/login'
+      }
+    } catch (e) {
+      // 忽略解析失败，用默认提示
+    }
+    throw new Error(message)
+  }
+
+  const reader = resp.body.getReader()
+  const decoder = new TextDecoder('utf-8')
+  let buffer = ''
+
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    // stream: true 保证多字节中文被网络切成两半时也能正确解码
+    buffer += decoder.decode(value, { stream: true })
+
+    let idx
+    // SSE 以空行分隔事件；一个事件可能跨 chunk，未闭合的部分留在 buffer 里
+    while ((idx = buffer.indexOf('\n\n')) >= 0) {
+      const raw = buffer.slice(0, idx).trim()
+      buffer = buffer.slice(idx + 2)
+      if (!raw.startsWith('data:')) continue
+      try {
+        onEvent(JSON.parse(raw.slice(5).trim()))
+      } catch (e) {
+        // 单条事件解析失败不应中断整段回答
+        console.warn('[stream] 事件解析失败', raw, e)
+      }
+    }
+  }
 }

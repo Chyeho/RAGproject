@@ -119,7 +119,7 @@
           </div>
 
           <!-- AI 思考中占位：给出明确的"正在处理"反馈，避免用户以为没反应 -->
-          <div v-if="sending" class="message-row is-ai">
+          <div v-if="thinking" class="message-row is-ai">
             <div class="bubble bubble-ai thinking-bubble">
               <div class="bubble-role">
                 <el-icon :size="13"><MagicStick /></el-icon>
@@ -127,7 +127,7 @@
               </div>
               <div class="thinking">
                 <span class="thinking-dots"><i></i><i></i><i></i></span>
-                <span class="thinking-text">正在检索知识库并生成回答…</span>
+                <span class="thinking-text">{{ thinkingText }}</span>
               </div>
             </div>
           </div>
@@ -194,7 +194,7 @@ import {
   deleteConversation,
   listMessages,
   clearMessages,
-  sendMessage,
+  sendMessageStream,
 } from '../../api/chat'
 import { nowDateTime } from '../../utils/format'
 
@@ -209,6 +209,9 @@ const activeId = ref(null)
 const messages = ref([])
 const draft = ref(sessionStorage.getItem(DRAFT_KEY) || '')
 const sending = ref(false)
+// 思考中占位：流式改造后与 sending 解耦——首个 token 到达即收起，不用等整段回答完成
+const thinking = ref(false)
+const thinkingText = ref('正在检索知识库…')
 const expandedCitations = reactive(new Set())
 const sidebarCollapsed = ref(localStorage.getItem(SIDEBAR_KEY) === '1')
 
@@ -309,12 +312,41 @@ async function removeConversation(id) {
   }
 }
 
-// ---------------- 消息发送 ----------------
+// ---------------- 消息发送（流式） ----------------
+// 当前正在流式渲染的助手消息（未落库，done 事件后用后端返回的真实消息替换）
+let streamMsg = null
+let lastStreamScroll = 0
+
+function ensureStreamMessage() {
+  if (streamMsg) return streamMsg
+  streamMsg = reactive({
+    id: `stream-${Date.now()}`,
+    role: 'assistant',
+    content: '',
+    citations: [],
+    createdAt: nowDateTime(),
+  })
+  messages.value.push(streamMsg)
+  return streamMsg
+}
+
+// 逐 token 滚动会非常频繁，做 120ms 节流
+function streamScroll() {
+  const now = Date.now()
+  if (now - lastStreamScroll < 120) return
+  lastStreamScroll = now
+  nextTick(scrollToBottom)
+}
+
 async function handleSend() {
   const content = draft.value.trim()
   if (!content || sending.value) return
 
   sending.value = true
+  thinking.value = true
+  thinkingText.value = '正在检索知识库…'
+  streamMsg = null
+
   try {
     // 无任何会话时：先自动新建会话，再直接发送（无需手动点「新建会话」）
     if (!activeId.value) {
@@ -334,14 +366,56 @@ async function handleSend() {
     })
     draft.value = ''
 
-    const { aiMessage } = await sendMessage({ conversationId: activeId.value, content })
-    messages.value.push(aiMessage)
+    let streamError = null
+
+    await sendMessageStream({
+      conversationId: activeId.value,
+      content,
+      onEvent: (ev) => {
+        if (ev.type === 'status') {
+          // 复杂问题走 ReAct 时要等工具调用结束，给个更准确的提示
+          thinkingText.value = ev.stage === 'react' ? '正在分步分析问题…' : '正在检索知识库…'
+        } else if (ev.type === 'citations') {
+          // 引用先到：先建气泡把引用挂上去，用户立刻能看到依据
+          thinking.value = false
+          ensureStreamMessage().citations = ev.citations || []
+          streamScroll()
+        } else if (ev.type === 'token') {
+          thinking.value = false
+          ensureStreamMessage().content += ev.t || ''
+          streamScroll()
+        } else if (ev.type === 'done') {
+          thinking.value = false
+          const real = ev.message
+          if (streamMsg) {
+            // 用后端落库后的消息替换临时气泡（拿到真实 id / 时间 / 引用）
+            const idx = messages.value.findIndex((m) => m.id === streamMsg.id)
+            if (idx >= 0) messages.value.splice(idx, 1, real)
+            else messages.value.push(real)
+            streamMsg = null
+          } else {
+            messages.value.push(real)
+          }
+        } else if (ev.type === 'error') {
+          streamError = new Error(ev.message || '回答生成失败')
+        }
+      },
+    })
+
+    if (streamError) throw streamError
     // 会话标题可能由首条消息生成，刷新列表
     await loadConversations()
   } catch (e) {
+    // 流式失败：若一个字都没收到，把空气泡摘掉，避免留下空气泡
+    if (streamMsg && !streamMsg.content) {
+      const idx = messages.value.findIndex((m) => m.id === streamMsg.id)
+      if (idx >= 0) messages.value.splice(idx, 1)
+    }
     ElMessage.error(e.message || '发送失败')
   } finally {
     sending.value = false
+    thinking.value = false
+    streamMsg = null
   }
 }
 

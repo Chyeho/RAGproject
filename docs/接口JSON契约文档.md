@@ -73,7 +73,7 @@
 | 会话 | DELETE | `/api/chat/conversations/{id}` | 是 | 删除会话（级联消息） |
 | 会话 | GET | `/api/chat/conversations/{id}/messages` | 是 | 消息列表 |
 | 会话 | DELETE | `/api/chat/conversations/{id}/messages` | 是 | 清空消息 |
-| 会话 | POST | `/api/chat/messages` | 是 | 发送消息，RAG 生成回答 + 引用 |
+| 会话 | POST | `/api/chat/messages/stream` | 是 | 发送消息，SSE 流式返回回答 + 引用 |
 | 文档 | POST | `/api/documents/upload` | 是（`knowledge:write`） | 多文件上传（异步向量化） |
 | 文档 | GET | `/api/documents` | 是 | 分页 + 搜索 + 排序 |
 | 文档 | GET | `/api/documents/{id}/preview` | 是 | 纯文本预览（截断 10000 字符） |
@@ -91,7 +91,8 @@
 | 账号 | POST | `/api/admin/users/{id}/reset-password` | 是（`account:manage`） | 重置密码，返回临时密码一次 |
 | 账号 | DELETE | `/api/admin/users/{id}` | 是（`account:manage`） | 软删除账号 |
 
-> 当前版本不提供流式（SSE）问答接口，前端问答统一走 `POST /api/chat/messages`。
+> 问答接口**只提供流式（SSE）**：`POST /api/chat/messages/stream`。响应为 `text/event-stream`，
+> 事件类型见 2.7；原非流式接口 `POST /api/chat/messages` 已删除（避免两套并存的维护成本）。
 > 已删除接口：`POST /api/auth/register`、`POST /api/auth/sms-code`、`PUT /api/auth/profile`、`PUT /api/auth/password`（改密改走 `POST /api/auth/change-password`）。
 
 ---
@@ -344,11 +345,11 @@
 }
 ```
 
-### 2.7 发送消息
+### 2.7 发送消息（流式 SSE）
 
-`POST /api/chat/messages`
+`POST /api/chat/messages/stream`
 
-请求：
+请求体同前：
 
 ```json
 {
@@ -357,13 +358,25 @@
 }
 ```
 
-响应 `data`：AI 消息对象（同 2.2，`role=assistant`）。
+响应：`Content-Type: text/event-stream`，每条事件形如 `data: {json}\n\n`。
 
-执行顺序：校验会话归属 → 入库 user 消息 → 会话标题为空/「新会话」时取首条消息前 20 字 → 调用 RAG（会话级历史隔离，历史文件按 `user_{uid}_conv_{cid}`） → 用同一次检索结果拼装 `citations` → 入库 assistant 消息。
+| 事件 | 载荷 | 说明 |
+|---|---|---|
+| `status` | `{"type":"status","stage":"retrieving"\|"react"}` | 阶段提示：直调在检索、复杂题在跑 ReAct |
+| `citations` | `{"type":"citations","citations":[...]}` | 引用来源，**先于正文下发**，结构同消息对象的 `citations` |
+| `token` | `{"type":"token","t":"文本增量"}` | 正文增量，前端按序拼接 |
+| `done` | `{"type":"done","message":{...}}` | 结束；`message` 为落库后的完整 AI 消息对象（同 2.2） |
+| `error` | `{"type":"error","message":"原因"}` | 生成失败；此前已收到的 token 仍可展示 |
 
-错误：内容为空 `1001`；会话不存在或不属于当前用户 `5001`；生成失败 `5000`（message 含原因）。
+执行顺序：校验会话归属 → 入库 user 消息 → 会话标题为空/「新会话」时取首条消息前 20 字 → 检索（`citations` 事件）→ 流式生成（`token` 事件）→ 入库 assistant 消息（`done` 事件）。
 
-> **可选字段 `traceId`**：仅当后端环境变量 `RETURN_TRACE_TO_CLIENT=true` 时，响应 `data` 追加 `traceId`（字符串），前端可忽略；默认不返回，响应结构与改造前一致。
+错误（HTTP 层，非 SSE）：内容为空 `1001`；会话不存在或不属于当前用户 `5001`。
+
+> **断连处理**：浏览器中途断开时，后端会把已生成的部分写入数据库并追加「（生成被中断）」标记，避免会话出现「用户问了但没回答」的空洞。
+>
+> **引用与正文同源**：`citations` 来自本次检索结果，不会为了拼引用二次检索。
+>
+> **流式失效排查**：若部署在 Nginx 后仍表现为「一次性返回」，检查 `docker/nginx/conf.d/default.conf` 的 `proxy_buffering off;` 是否生效（响应头亦带 `X-Accel-Buffering: no`）。
 
 ### 2.8 清空会话消息
 

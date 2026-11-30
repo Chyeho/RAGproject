@@ -1,14 +1,17 @@
-'''会话路由：会话 CRUD、消息收发（非流式）、引用来源 citations'''
+'''会话路由：会话 CRUD、消息收发（非流式 / 流式 SSE）、引用来源 citations'''
 import asyncio
+import json
 from datetime import datetime
 
+import anyio
 from fastapi import APIRouter, Depends
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core.response import err, ok
-from app.database.db import get_session
+from app.database.db import async_session, get_session
 from app.dependencies import get_current_user
 from app.models.chat_conversation import ChatConversation
 from app.models.chat_message import ChatMessage
@@ -16,7 +19,6 @@ from app.models.documents import Document
 from app.models.users import User
 from app.service.history.history_store import delete_chat_history
 from app.service.orchestration import get_orchestrator
-from app.utils.config_handler import hybrid_conf
 from app.utils.logger_handler import logger
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
@@ -191,13 +193,46 @@ async def build_citations_from_docs(docs, session: AsyncSession) -> list[dict]:
     return citations
 
 
-@router.post("/messages")
-async def send_message(
+
+
+# ======================================================================
+# 流式问答（SSE）
+# ======================================================================
+def _sse(payload: dict) -> str:
+    '''拼一条 SSE 事件：data: {json}\\n\\n（必须双换行，前端按空行切事件）'''
+    return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
+async def _save_assistant_message(session: AsyncSession, conversation_id: int,
+                                  content: str, citations: list[dict]) -> ChatMessage:
+    '''入库助手消息（流式结束后统一写入，保证与引用同源）'''
+    msg = ChatMessage(
+        conversation_id=conversation_id,
+        role="assistant",
+        content=content,
+        citations=citations,
+    )
+    session.add(msg)
+    await session.commit()
+    await session.refresh(msg)
+    return msg
+
+
+@router.post("/messages/stream")
+async def send_message_stream(
     req: SendMessageReq,
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    """发送消息（非流式）：入库 user 消息 → RAG 生成回答 → 拼装引用 → 入库 assistant 消息"""
+    '''发送消息（流式）：先推引用来源，再逐字推正文，结束后入库
+
+    与非流式 /messages 的差异只在传输方式，业务语义完全一致：
+    - 用户消息先入库，再开始生成（首条消息同时作为会话标题）
+    - 引用来源来自同一次检索结果，走 documents 事件先行下发
+    - 助手消息在结束时写库；浏览器中途断开也会保存已生成部分
+
+    事件序列：status → citations → token* → done（出错时为 error）
+    '''
     if not req.content.strip():
         return err(1001, "消息内容不能为空")
 
@@ -205,7 +240,7 @@ async def send_message(
     if conv is None:
         return err(5001, "会话不存在")
 
-    # 1. 入库 user 消息
+    # 1. 入库用户消息
     user_msg = ChatMessage(
         conversation_id=conv.id,
         role="user",
@@ -222,43 +257,73 @@ async def send_message(
     session.add(conv)
     await session.commit()
 
-    # 3. 调用混合编排（每个会话独立历史：session_id = user_{uid}_conv_{cid}，同步调用放线程池）
-    #    开关关闭时行为与改造前一致：RAG 直调返回 (answer, retrieved_docs)
-    try:
-        rag_session = rag_session_id(current_user.id, conv.id)
-        result = await asyncio.to_thread(
-            get_orchestrator().answer, req.content, rag_session
-        )
-        answer, retrieved_docs = result.answer, result.documents
-    except Exception as e:
-        logger.error(f"[会话]RAG 回答生成失败：{str(e)}", exc_info=True)
-        return err(5000, f"回答生成失败：{str(e)}")
+    conv_id = conv.id
+    rag_session = rag_session_id(current_user.id, conv_id)
 
-    # 4. 用同一次检索结果拼装引用来源
-    citations = await build_citations_from_docs(retrieved_docs, session)
+    async def event_gen():
+        '''SSE 事件生成器：独立数据库会话，避免请求级会话在流式期间被回收'''
+        citations: list[dict] = []
+        parts: list[str] = []
+        saved = False
+        try:
+            async with async_session() as stream_session:
+                async for event in get_orchestrator().answer_stream(req.content, rag_session):
+                    etype = event.get("type")
+                    if etype == "status":
+                        yield _sse({"type": "status", "stage": event.get("stage", "")})
+                    elif etype == "documents":
+                        citations = await build_citations_from_docs(
+                            event.get("documents") or [], stream_session
+                        )
+                        yield _sse({"type": "citations", "citations": citations})
+                    elif etype == "token":
+                        piece = event.get("t") or ""
+                        parts.append(piece)
+                        yield _sse({"type": "token", "t": piece})
+                    elif etype == "done":
+                        answer = (event.get("answer") or "".join(parts)).strip()
+                        if not citations and event.get("documents"):
+                            citations = await build_citations_from_docs(
+                                event["documents"], stream_session
+                            )
+                            yield _sse({"type": "citations", "citations": citations})
+                        saved_msg = await _save_assistant_message(
+                            stream_session, conv_id, answer, citations
+                        )
+                        saved = True
+                        yield _sse({"type": "done", "message": msg_to_dict(saved_msg)})
+                        logger.info(
+                            f"[会话]用户{current_user.id}会话(id={conv_id})流式问答完成，"
+                            f"引用 {len(citations)} 条，"
+                            f"route={event.get('trace', {}).get('route')} "
+                            f"source={event.get('trace', {}).get('answer_source')}"
+                        )
+        except asyncio.CancelledError:
+            # 浏览器断开 / 用户切页：把已生成的内容存下来，避免会话出现空洞
+            with anyio.CancelScope(shield=True):
+                partial = "".join(parts).strip()
+                if not saved and partial:
+                    try:
+                        async with async_session() as rescue_session:
+                            await _save_assistant_message(
+                                rescue_session, conv_id, f"{partial}\n\n（生成被中断）", citations
+                            )
+                        logger.warning(f"[会话]流式回答被中断，已保存已生成部分（会话id={conv_id}）")
+                    except Exception as e:
+                        logger.error(f"[会话]中断内容入库失败：{str(e)}", exc_info=True)
+            raise
+        except Exception as e:
+            logger.error(f"[会话]流式回答生成失败：{str(e)}", exc_info=True)
+            yield _sse({"type": "error", "message": f"回答生成失败：{str(e)}"})
 
-    # 5. 入库 assistant 消息
-    try:
-        assistant_msg = ChatMessage(
-            conversation_id=conv.id,
-            role="assistant",
-            content=answer,
-            citations=citations,
-        )
-        session.add(assistant_msg)
-        await session.commit()
-        await session.refresh(assistant_msg)
-    except Exception as e:
-        logger.error(f"[会话]助手消息入库失败：{str(e)}", exc_info=True)
-        return err(5000, "回答已生成但保存失败，请重试")
-
-    logger.info(
-        f"[会话]用户{current_user.id}会话(id={conv.id})问答完成，引用 {len(citations)} 条，"
-        f"route={result.trace.get('route')} source={result.trace.get('answer_source')} "
-        f"fallback={result.trace.get('fallback')} total_ms={result.trace.get('total_ms')}"
+    return StreamingResponse(
+        event_gen(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            # 关掉 Nginx 的响应缓冲，否则会被攒到最后一次性下发（流式失效）
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
     )
-    data = msg_to_dict(assistant_msg)
-    # 可选字段：默认不返回；答辩/调试环境可开启，旧前端忽略未知字段
-    if bool(hybrid_conf.get("RETURN_TRACE_TO_CLIENT", False)) and result.trace_id:
-        data["traceId"] = result.trace_id
-    return ok(data)
+
