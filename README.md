@@ -24,7 +24,7 @@
 - **本地大模型服务**：Ollama（本地模式下运行聊天与嵌入模型，支持自动拉取）
 - **ORM**：SQLModel + SQLAlchemy（异步）
 - **AI问答服务框架**：LangChain
-- **测试框架**：pytest + anyio（537 个单元测试，详见 `tests/README.md`）
+- **测试框架**：pytest + anyio（552 个单元测试，详见 `tests/README.md`）
 
 ### 2.2 项目结构
 
@@ -91,6 +91,9 @@ RAGproject_demo/
 │   │   │   ├── agent/                   # Agent 服务
 │   │   │   │   ├── react_agent.py
 │   │   │   │   └── tools/               # Agent 工具与中间件
+│   │   │   ├── cache/                   # 缓存层（答案缓存：TTL + LRU + 版本号失效）
+│   │   │   │   ├── __init__.py
+│   │   │   │   └── answer_cache.py
 │   │   │   ├── eval/                    # RAG 评测框架
 │   │   │   │   ├── runner.py            # 检索评测运行器（链路组合 / preset）
 │   │   │   │   ├── metrics.py           # HitRate / 召回率等指标
@@ -156,7 +159,7 @@ RAGproject_demo/
 ├── scripts/                             # 启动脚本
 │   ├── start-backend.ps1                # Windows 后端一键启动脚本
 │   └── start-backend.sh                 # Linux 后端一键启动脚本
-├── tests/                               # 单元测试（537 个，运行方式见 tests/README.md）
+├── tests/                               # 单元测试（552 个，运行方式见 tests/README.md）
 ├── docker-compose.yml                   # Docker Compose 编排文件
 ├── .dockerignore                        # Docker 构建忽略规则
 ├── .gitattributes
@@ -271,6 +274,23 @@ dense_topn=20       bm25_topn=20
 | `ENABLE_TRACE_API` | `false` | 是否开放 `/api/debug/trace` 调试查询接口 |
 
 > **一键关闭**：设置环境变量 `ENABLE_HYBRID_ROUTER=false`（优先级高于 YAML）或直接改 YAML，即可完全回到纯 RAG 直调，无需改代码。
+
+### 2.5 缓存层
+
+问答链路里最贵的两段是「检索」和「生成」，缓存针对的是**重复提问**：
+
+- **只缓存无对话历史的首轮提问**：多轮上下文会改变答案（先聊了销售部再问报销标准，与直接问不是一个问题），有历史的问题不进缓存，避免答非所问；
+- **命中效果**：事件序列变为 `status:cache` → `citations` → 单个 `token`（整段答案）→ `done`，延迟从秒级降到毫秒级；
+- **失效方式**：上传或删除文档时知识库版本号 +1，缓存 key 前缀随之变化，旧答案自动失效（无需遍历删除）；
+- **存储**：进程内 TTL + LRU，重启即清空；多实例部署时把 `AnswerCache` 内部存储换成 Redis 即可，调用方无需改动。
+
+| 配置项（`backend/app/config/cache_config.yml`） | 默认值 | 说明 |
+|---|---|---|
+| `ENABLE_ANSWER_CACHE` | `true` | 答案缓存总开关（可用同名环境变量覆盖） |
+| `ANSWER_CACHE_TTL_SECONDS` | `1800` | 单条缓存有效期（秒） |
+| `ANSWER_CACHE_MAX_ENTRIES` | `500` | 最大条目数，超出淘汰最久未使用 |
+
+> 实测：同一问题在两个新会话中分别提问，首次 3.5s 逐 token 输出，二次 **0ms** 返回（`status:cache`）。缓存命中率可通过 `answer_cache.stats()` 获取，尚未接入统计页。
 
 ## 第三章 安装运行指南
 

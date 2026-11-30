@@ -362,7 +362,7 @@
 
 | 事件 | 载荷 | 说明 |
 |---|---|---|
-| `status` | `{"type":"status","stage":"retrieving"\|"react"}` | 阶段提示：直调在检索、复杂题在跑 ReAct |
+| `status` | `{"type":"status","stage":"retrieving"\|"react"\|"cache"}` | 阶段提示：直调在检索、复杂题在跑 ReAct、命中答案缓存 |
 | `citations` | `{"type":"citations","citations":[...]}` | 引用来源，**先于正文下发**，结构同消息对象的 `citations` |
 | `token` | `{"type":"token","t":"文本增量"}` | 正文增量，前端按序拼接 |
 | `done` | `{"type":"done","message":{...}}` | 结束；`message` 为落库后的完整 AI 消息对象（同 2.2） |
@@ -373,6 +373,8 @@
 错误（HTTP 层，非 SSE）：内容为空 `1001`；会话不存在或不属于当前用户 `5001`。
 
 > **断连处理**：浏览器中途断开时，后端会把已生成的部分写入数据库并追加「（生成被中断）」标记，避免会话出现「用户问了但没回答」的空洞。
+>
+> **答案缓存**：仅**无对话历史的首轮提问**参与缓存（多轮上下文会改变答案，故不入缓存）。命中时事件序列为 `status:cache` → `citations` → 单个 `token`（整段答案）→ `done`，延迟从秒级降到毫秒级；上传或删除文档会使缓存整体失效。开关与 TTL 见 `backend/app/config/cache_config.yml`。
 >
 > **引用与正文同源**：`citations` 来自本次检索结果，不会为了拼引用二次检索。
 >

@@ -40,10 +40,33 @@ def load_agent_config(config_path:str = get_abs_path("config/agent_config.yml"),
     with open(config_path,"r",encoding=encoding) as f:
         return yaml.load(f,yaml.FullLoader)
     
-def load_cache_config(config_path:str = get_abs_path("config/cache_config.yml"),encoding:str = "utf-8"):
-    '''加载cache配置信息文件'''
-    with open(config_path,"r",encoding=encoding) as f:
-        return yaml.load(f,Loader=yaml.FullLoader)
+CACHE_DEFAULTS = {
+    "ENABLE_ANSWER_CACHE": True,        # 答案缓存总开关
+    "ANSWER_CACHE_TTL_SECONDS": 1800,   # 缓存有效期（秒）
+    "ANSWER_CACHE_MAX_ENTRIES": 500,    # 最大条目数，超出淘汰最久未使用
+}
+
+
+def load_cache_config(config_path: str | None = None, encoding: str = "utf-8") -> dict:
+    '''加载缓存配置：代码默认值 ← YAML ← 同名环境变量
+
+    文件缺失、为空或格式异常时仅使用默认值（缓存开启、30 分钟、500 条），
+    不阻断应用启动——缓存属于加速手段，不应成为启动前置条件。
+    '''
+    conf = dict(CACHE_DEFAULTS)
+    path = config_path or get_abs_path("config/cache_config.yml")
+    if os.path.exists(path):
+        try:
+            with open(path, "r", encoding=encoding) as f:
+                loaded = yaml.load(f, Loader=yaml.FullLoader) or {}
+            if isinstance(loaded, dict):
+                conf.update({k: loaded[k] for k in CACHE_DEFAULTS if k in loaded})
+        except Exception:
+            pass
+    for key, default in CACHE_DEFAULTS.items():
+        if key in os.environ:
+            conf[key] = _coerce_env(os.environ[key], default)
+    return conf
 
 def load_retrieval_config(config_path:str | None = None,encoding:str = "utf-8"):
     '''加载检索链路配置信息文件（P2 起 chunk/检索参数收敛于此）

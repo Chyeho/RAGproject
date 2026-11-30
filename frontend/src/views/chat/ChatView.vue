@@ -373,8 +373,10 @@ async function handleSend() {
       content,
       onEvent: (ev) => {
         if (ev.type === 'status') {
-          // 复杂问题走 ReAct 时要等工具调用结束，给个更准确的提示
-          thinkingText.value = ev.stage === 'react' ? '正在分步分析问题…' : '正在检索知识库…'
+          // 复杂问题走 ReAct 时要等工具调用结束，命中缓存则几乎是瞬时返回
+          if (ev.stage === 'react') thinkingText.value = '正在分步分析问题…'
+          else if (ev.stage === 'cache') thinkingText.value = '命中缓存，正在输出…'
+          else thinkingText.value = '正在检索知识库…'
         } else if (ev.type === 'citations') {
           // 引用先到：先建气泡把引用挂上去，用户立刻能看到依据
           thinking.value = false

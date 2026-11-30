@@ -6,6 +6,7 @@ from datetime import datetime
 import anyio
 from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
+from langchain_core.messages import AIMessage, HumanMessage
 from pydantic import BaseModel, Field
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -17,7 +18,8 @@ from app.models.chat_conversation import ChatConversation
 from app.models.chat_message import ChatMessage
 from app.models.documents import Document
 from app.models.users import User
-from app.service.history.history_store import delete_chat_history
+from app.service.cache import answer_cache, cache_enabled
+from app.service.history.history_store import delete_chat_history, get_chat_history
 from app.service.orchestration import get_orchestrator
 from app.utils.logger_handler import logger
 
@@ -315,8 +317,38 @@ async def send_message_stream(
         citations: list[dict] = []
         parts: list[str] = []
         saved = False
+        # 只缓存「无对话历史的首轮提问」：多轮上下文会改变答案，缓存会答非所问
+        use_cache = cache_enabled() and len(get_chat_history(rag_session).messages) == 0
         try:
             async with async_session() as stream_session:
+                # ---------- 命中缓存：直接推送已生成的答案，跳过检索与模型调用 ----------
+                cached = answer_cache.get(req.content) if use_cache else None
+                if cached:
+                    answer = cached.get("answer") or ""
+                    citations = cached.get("citations") or []
+                    yield _sse({"type": "status", "stage": "cache"})
+                    if citations:
+                        yield _sse({"type": "citations", "citations": citations})
+                    yield _sse({"type": "token", "t": answer})
+                    # 补写会话历史，保证后续多轮对话的上下文连续
+                    try:
+                        get_chat_history(rag_session).add_messages([
+                            HumanMessage(content=req.content),
+                            AIMessage(content=answer),
+                        ])
+                    except Exception as e:
+                        logger.warning(f"[缓存]命中后写会话历史失败（不影响回答）：{e}")
+                    saved_msg = await _save_assistant_message(
+                        stream_session, conv_id, answer, citations
+                    )
+                    saved = True
+                    yield _sse({"type": "done", "message": msg_to_dict(saved_msg)})
+                    logger.info(
+                        f"[会话]用户{current_user.id}会话(id={conv_id})命中答案缓存，"
+                        f"引用 {len(citations)} 条，kb_version={answer_cache.kb_version}"
+                    )
+                    return
+
                 async for event in get_orchestrator().answer_stream(req.content, rag_session):
                     etype = event.get("type")
                     if etype == "status":
@@ -341,6 +373,9 @@ async def send_message_stream(
                             stream_session, conv_id, answer, citations
                         )
                         saved = True
+                        # 回填缓存：仅在首轮、且答案非空（错误信息不缓存）
+                        if use_cache and answer:
+                            answer_cache.put(req.content, answer, citations)
                         yield _sse({"type": "done", "message": msg_to_dict(saved_msg)})
                         logger.info(
                             f"[会话]用户{current_user.id}会话(id={conv_id})流式问答完成，"

@@ -45,6 +45,7 @@ tests/
 ├── test_query_enhancer.py       # 服务层 · 查询优化器（P3：mode 路由/多查询改写/HyDE/fuse_then_rerank）
 ├── test_registry.py             # 服务层 · RAG 服务注册表单例（P4：线程安全懒加载 + 配置变更重建）
 ├── test_citations.py            # 服务层 · 引用同源拼装（P4：build_citations_from_docs，回答与引用同一次检索）
+├── test_answer_cache.py         # 服务层 · 答案缓存（TTL 过期 / LRU 淘汰 / 版本号失效 / 查询归一化）
 │
 ├── test_auth_router.py          # 路由层 · /api/auth 认证接口（登录/退出/me/改密，TestClient + mock 会话）
 ├── test_settings_router.py      # 路由层 · /api/settings RAG 参数读写（P4：全参数读写 + 热更新重建 + 审计日志）
@@ -62,6 +63,7 @@ tests/
 ├── test_compare_calc_tool.py    # 混合架构层 · compare_calc 对比/差异/求和/条件判断（P5）
 ├── test_simple_react.py         # 混合架构层 · 极简 ReAct 循环与降级（P5）
 ├── test_hybrid_orchestrator.py  # 混合架构层 · 开关/路由/降级/历史写入编排（P5）
+├── test_stream_answer.py        # 混合架构层 · 流式问答事件序列（直调/非业务/ReAct/降级）
 │
 ├── test_eval_metrics.py         # 评测层 · 确定性检索指标（归一化/2-gram 重叠/命中判定/聚合）
 ├── test_eval_llm_judge.py       # 评测层 · LLM 裁判（分数解析/忠实度/相关性/聚合）
@@ -79,10 +81,10 @@ tests/
 | **模型层** | `test_factory.py`、`test_models.py`（73 用例） | 模型工厂双模式分发（`MODEL_MODE` remote/local）、DashScope 嵌入封装、Ollama 模型自动拉取；SQLModel 六张表定义（含账号模块新增字段与 `audit_log`） |
 | **核心层** | `test_security.py`、`test_response.py`、`test_permissions.py`（31 用例） | 密码哈希/JWT/随机密码与强度校验、统一响应包裹、admin / L1 / L2 / L3 权限矩阵与 API 权限键映射（纯函数） |
 | **数据/依赖层** | `test_db.py`、`test_dependencies.py`（16 用例） | 连接串与建表、JWT 认证依赖（禁用/软删/无凭证统一 401）与 `require_permission` 拦截（mock 会话） |
-| **服务层** | `test_history_store` ~ `test_citations`（11 个，144 用例） | 文件读写与历史文件清理、Qdrant 向量库（P1：uuid5 确定性 ID/metadata 合并）、RAG 链与历史隔离；格式感知分块（P1：22 用例全离线）；检索链路（P2：BM25/RRF/hybrid/精排工厂，P3：查询优化器）；P4：服务注册表单例重建 + 引用同源拼装 |
+| **服务层** | `test_history_store` ~ `test_citations`、`test_answer_cache`（12 个，155 用例） | 文件读写与历史文件清理、Qdrant 向量库（P1：uuid5 确定性 ID/metadata 合并）、RAG 链与历史隔离；格式感知分块（P1：22 用例全离线）；检索链路（P2：BM25/RRF/hybrid/精排工厂，P3：查询优化器）；P4：服务注册表单例重建 + 引用同源拼装；答案缓存（TTL/LRU/版本号失效） |
 | **路由层** | `test_auth_router.py`、`test_settings_router.py`、`test_admin_users.py`（30 用例） | FastAPI TestClient + dependency_overrides（不连真实 DB）；认证/改密契约、P4 settings 全参数读写与热更新重建、账号管理鉴权与建号规则 |
 | **Agent 层** | `test_agent_tools` ~ `test_react_agent`（3 个，16 用例） | Agent 初始化、工具注册、流式输出 |
-| **混合架构层** | `test_rule_router` ~ `test_hybrid_orchestrator`（8 个，65 用例，P5 新增） | 规则路由（强/弱规则 + 阈值）、非业务问题直达识别、trace 落盘、ReAct JSON 解析、两个工具契约、极简 ReAct 循环（含工具用尽后的收尾总结）、混合编排与降级 |
+| **混合架构层** | `test_rule_router` ~ `test_hybrid_orchestrator`、`test_stream_answer`（9 个，69 用例，P5 新增） | 规则路由（强/弱规则 + 阈值）、非业务问题直达识别、trace 落盘、ReAct JSON 解析、两个工具契约、极简 ReAct 循环（含工具用尽后的收尾总结）、混合编排与降级、流式问答事件序列 |
 | **评测层** | `test_eval_metrics` ~ `test_hybrid_eval`（6 个，95 用例，P0 新增 / EV2 补语料生成 / P5 补 A/B） | 检索指标纯函数、LLM 裁判、评测集构建（样例自包含生成）、v2 语料生成器、评测编排与报告、复杂集筛选/补充与 A/B 对照（全 mock） |
 
 > 异步测试（`test_db`、`test_dependencies` 中带 `@pytest.mark.anyio` 的用例）由 anyio 的 pytest 插件执行，backend 统一使用 asyncio（见 conftest.py 的 `anyio_backend` fixture）。
@@ -127,7 +129,7 @@ pytest ..\tests\test_factory.py ..\tests\test_models.py -v
 pytest ..\tests\test_security.py ..\tests\test_response.py ..\tests\test_permissions.py ..\tests\test_db.py ..\tests\test_dependencies.py -v
 
 # 服务层
-pytest ..\tests\test_history_store.py ..\tests\test_vector_store.py ..\tests\test_rag_service.py ..\tests\test_chunking.py ..\tests\test_bm25_retriever.py ..\tests\test_rrf.py ..\tests\test_hybrid.py ..\tests\test_rerank.py ..\tests\test_query_enhancer.py ..\tests\test_registry.py ..\tests\test_citations.py -v
+pytest ..\tests\test_history_store.py ..\tests\test_vector_store.py ..\tests\test_rag_service.py ..\tests\test_chunking.py ..\tests\test_bm25_retriever.py ..\tests\test_rrf.py ..\tests\test_hybrid.py ..\tests\test_rerank.py ..\tests\test_query_enhancer.py ..\tests\test_registry.py ..\tests\test_citations.py ..\tests\test_answer_cache.py -v
 
 # 路由层
 pytest ..\tests\test_auth_router.py ..\tests\test_settings_router.py ..\tests\test_admin_users.py -v
@@ -136,7 +138,7 @@ pytest ..\tests\test_auth_router.py ..\tests\test_settings_router.py ..\tests\te
 pytest ..\tests\test_agent_tools.py ..\tests\test_middleware.py ..\tests\test_react_agent.py -v
 
 # 混合架构层（P5：路由 / 非业务直达 / trace / ReAct / 工具 / 编排）
-pytest ..\tests\test_rule_router.py ..\tests\test_business_intent.py ..\tests\test_trace.py ..\tests\test_react_parser.py ..\tests\test_rag_search_tool.py ..\tests\test_compare_calc_tool.py ..\tests\test_simple_react.py ..\tests\test_hybrid_orchestrator.py -v
+pytest ..\tests\test_rule_router.py ..\tests\test_business_intent.py ..\tests\test_trace.py ..\tests\test_react_parser.py ..\tests\test_rag_search_tool.py ..\tests\test_compare_calc_tool.py ..\tests\test_simple_react.py ..\tests\test_hybrid_orchestrator.py ..\tests\test_stream_answer.py -v
 
 # 评测层
 pytest ..\tests\test_eval_metrics.py ..\tests\test_eval_llm_judge.py ..\tests\test_eval_dataset.py ..\tests\test_corpus_v2.py ..\tests\test_eval_runner.py ..\tests\test_hybrid_eval.py -v
@@ -206,16 +208,16 @@ pytest ..\tests\ -q -W "ignore::DeprecationWarning"
 
 ### 标准环境：已启动 Qdrant 容器
 
-最近一次验证：**2026-10-30**（全量 `pytest ..\tests\ -q`，31.45s）
+最近一次验证：**2026-12-01**（全量 `pytest ..\tests\ -q`，18.28s）
 
 ```
 platform: win32
-python:   3.13.0（backend/.venv）
+python:   3.13.14（backend/.venv）
 pytest:   9.1.1
-tests:    537 passed, 0 failed
+tests:    552 passed, 0 failed
 ```
 
-输出中的 `1 warning` 为 `protobuf` 库内部告警（见上文「已知警告说明」），不影响测试结果。用例演进：改造前 432 个 → P5 新增 73 个（混合架构层 65 个 + 评测层 8 个）→ 账号管理重构新增 14 个（权限矩阵 6 个、账号管理接口与服务 8 个）并改写认证/依赖用例 → 补 16 个（`audit_log` 与用户表新增字段 7 个、随机密码生成与强度校验 6 个、运行时可写配置路径 3 个）→ 本轮再补 2 个（会话历史文件清理），当前共 537 个。
+输出中的 `1 warning` 为 `protobuf` 库内部告警（见上文「已知警告说明」），不影响测试结果。用例演进：改造前 432 个 → P5 新增 73 个（混合架构层 65 个 + 评测层 8 个）→ 账号管理重构新增 14 个（权限矩阵 6 个、账号管理接口与服务 8 个）并改写认证/依赖用例 → 补 16 个（`audit_log` 与用户表新增字段 7 个、随机密码生成与强度校验 6 个、运行时可写配置路径 3 个）→ 补 2 个（会话历史文件清理）→ 再补 15 个（流式问答事件序列 4 个、答案缓存 11 个），当前共 552 个。
 
 ### 未启动 Qdrant 容器时
 
@@ -231,4 +233,4 @@ docker compose --env-file docker/env/.env.dev up -d qdrant
 docker compose --env-file docker/env/.env.dev ps    # 确认 privrag-qdrant 状态为 Up
 ```
 
-> 全部 537 个用例均通过 mock 隔离外部依赖（MySQL / DashScope / ChatOpenAI / ChatOllama / Ollama / Qdrant），实测 Qdrant 停止时仍全绿（其中评测层 95 个、混合架构层 65 个、P1 分块 22 个、P2/P3 检索链路 69 个、P4 热更新与引用 10 个，见上表「混合架构层」「评测层」「服务层」）。
+> 全部 552 个用例均通过 mock 隔离外部依赖（MySQL / DashScope / ChatOpenAI / ChatOllama / Ollama / Qdrant），实测 Qdrant 停止时仍全绿（其中评测层 95 个、混合架构层 65 个、P1 分块 22 个、P2/P3 检索链路 69 个、P4 热更新与引用 10 个，见上表「混合架构层」「评测层」「服务层」）。

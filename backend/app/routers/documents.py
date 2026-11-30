@@ -18,6 +18,7 @@ from app.dependencies import get_current_user, require_permission
 from app.models.document_chunk import DocumentChunk
 from app.models.documents import Document
 from app.models.users import User
+from app.service.cache import answer_cache
 from app.service.rag.retrieval import bm25_retriever, hybrid_enabled
 from app.service.rag.vector_store import VectorStoreService
 from app.utils.config_handler import qdrant_conf
@@ -151,6 +152,10 @@ async def upload_documents(
         saved.append(doc_to_dict(doc))
         logger.info(f"[文档]用户{current_user.id}上传文件 {f.filename} 成功（id={doc.id}）")
 
+    # 知识库内容变化：让答案缓存整体失效（缓存 key 带版本号，旧内容不再命中）
+    if saved:
+        answer_cache.bump_kb_version()
+
     return ok({"list": saved})
 
 
@@ -260,6 +265,9 @@ async def delete_document(
     # 3. 删除物理文件
     if file_path and os.path.exists(file_path):
         os.remove(file_path)
+
+    # 知识库内容变化：答案缓存整体失效，避免继续引用已删除文档
+    answer_cache.bump_kb_version()
 
     logger.info(f"[文档]用户{current_user.id}删除文档 {doc.file_name}（id={document_id}）")
     return ok(None, "删除成功")
