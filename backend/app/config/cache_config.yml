@@ -12,3 +12,9 @@ ANSWER_CACHE_MAX_ENTRIES: 500       # 最多缓存条数，超出后淘汰最久
 # 聚合查询结果，TTL 内重复访问直接复用；文档增删与向量化状态变化时会主动清空
 ENABLE_STATS_CACHE: true
 STATS_CACHE_TTL_SECONDS: 60         # 统计结果有效期（秒）
+
+# 嵌入向量缓存：同一文本的 query 向量复用，避免重复调用 DashScope 嵌入接口
+# 只缓存单条查询向量（文档批量嵌入有 md5 去重兜底，且体量大不宜缓存）
+ENABLE_EMBED_CACHE: true
+EMBED_CACHE_TTL_SECONDS: 86400      # 向量有效期（秒），默认 24 小时
+EMBED_CACHE_MAX_ENTRIES: 500        # 最多缓存条数（1024 维约 32KB/条，500 条约 16MB）

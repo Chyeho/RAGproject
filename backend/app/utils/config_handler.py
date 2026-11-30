@@ -46,6 +46,9 @@ CACHE_DEFAULTS = {
     "ANSWER_CACHE_MAX_ENTRIES": 500,    # 最大条目数，超出淘汰最久未使用
     "ENABLE_STATS_CACHE": True,         # 统计接口缓存开关
     "STATS_CACHE_TTL_SECONDS": 60,      # 统计结果有效期（秒）
+    "ENABLE_EMBED_CACHE": True,         # 嵌入向量缓存开关
+    "EMBED_CACHE_TTL_SECONDS": 86400,   # 向量有效期（秒）
+    "EMBED_CACHE_MAX_ENTRIES": 500,     # 向量缓存条数上限
 }
 
 

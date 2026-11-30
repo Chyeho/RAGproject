@@ -14,6 +14,7 @@ from langchain_core.language_models.chat_models import BaseChatModel  # 聊天�
 from langchain_openai import ChatOpenAI                           # 远程模式聊天模型（OpenAI 协议）
 from langchain_ollama import ChatOllama, OllamaEmbeddings          # 本地模式聊天+嵌入模型
 
+from app.service.cache import embed_cache, embed_cache_enabled          # 嵌入向量缓存
 from app.utils.config_handler import rag_conf                     # 导入rag配置项
 from app.utils.logger_handler import logger                       # 日志器
 
@@ -152,9 +153,22 @@ class DashScopeTextEmbeddings(Embeddings):
         return results
 
     def embed_query(self, text: str) -> List[float]:
-        """单条查询文本的向量表示"""
-        # 用户提问，返回单条向量
-        return self._call_api([text])[0]
+        """单条查询文本的向量表示
+
+        带缓存：相同文本（同模型）直接复用向量，不再调用 DashScope。
+        提问是高频重复动作——同一问题反复问、评测集里重复问法——这里省的是
+        每次请求 100~300ms 的接口往返与调用费用。
+        """
+        if embed_cache_enabled():
+            cached = embed_cache.get(self.model, text)
+            if cached is not None:
+                return cached
+
+        vector = self._call_api([text])[0]
+
+        if embed_cache_enabled():
+            embed_cache.set(self.model, text, vector)
+        return vector
 
     def embed_documents(self, texts: List[str]) -> List[List[float]]:
         """批量文本的向量表示"""

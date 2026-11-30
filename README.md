@@ -24,7 +24,7 @@
 - **本地大模型服务**：Ollama（本地模式下运行聊天与嵌入模型，支持自动拉取）
 - **ORM**：SQLModel + SQLAlchemy（异步）
 - **AI问答服务框架**：LangChain
-- **测试框架**：pytest + anyio（558 个单元测试，详见 `tests/README.md`）
+- **测试框架**：pytest + anyio（564 个单元测试，详见 `tests/README.md`）
 
 ### 2.2 项目结构
 
@@ -91,10 +91,11 @@ RAGproject_demo/
 │   │   │   ├── agent/                   # Agent 服务
 │   │   │   │   ├── react_agent.py
 │   │   │   │   └── tools/               # Agent 工具与中间件
-│   │   │   ├── cache/                   # 缓存层（答案缓存 TTL+LRU / 通用 TTL 缓存）
+│   │   │   ├── cache/                   # 缓存层（答案缓存 / 统计 TTL 缓存 / 嵌入向量缓存）
 │   │   │   │   ├── __init__.py
 │   │   │   │   ├── answer_cache.py      # 答案缓存（按知识库版本失效）
-│   │   │   │   └── ttl_cache.py         # 通用 TTL+LRU 缓存（统计接口）
+│   │   │   │   ├── ttl_cache.py         # 通用 TTL+LRU 缓存（统计接口）
+│   │   │   │   └── embedding_cache.py   # 嵌入向量缓存（query 去重）
 │   │   │   ├── eval/                    # RAG 评测框架
 │   │   │   │   ├── runner.py            # 检索评测运行器（链路组合 / preset）
 │   │   │   │   ├── metrics.py           # HitRate / 召回率等指标
@@ -160,7 +161,7 @@ RAGproject_demo/
 ├── scripts/                             # 启动脚本
 │   ├── start-backend.ps1                # Windows 后端一键启动脚本
 │   └── start-backend.sh                 # Linux 后端一键启动脚本
-├── tests/                               # 单元测试（558 个，运行方式见 tests/README.md）
+├── tests/                               # 单元测试（564 个，运行方式见 tests/README.md）
 ├── docker-compose.yml                   # Docker Compose 编排文件
 ├── .dockerignore                        # Docker 构建忽略规则
 ├── .gitattributes
@@ -292,10 +293,15 @@ dense_topn=20       bm25_topn=20
 | `ANSWER_CACHE_MAX_ENTRIES` | `500` | 最大条目数，超出淘汰最久未使用 |
 | `ENABLE_STATS_CACHE` | `true` | 统计接口缓存总开关 |
 | `STATS_CACHE_TTL_SECONDS` | `60` | 统计结果有效期（秒） |
+| `ENABLE_EMBED_CACHE` | `true` | 嵌入向量缓存总开关 |
+| `EMBED_CACHE_TTL_SECONDS` | `86400` | 向量有效期（秒） |
+| `EMBED_CACHE_MAX_ENTRIES` | `500` | 向量缓存条数上限（1024 维约 32KB/条） |
 
 > 实测：同一问题在两个新会话中分别提问，首次 3.5s 逐 token 输出，二次 **0ms** 返回（`status:cache`）。缓存命中率可通过 `answer_cache.stats()` 获取，尚未接入统计页。
 
 **统计接口缓存**：`overview` / `file-type-distribution` / `daily-trend` / `vectorization-status` 都是聚合查询，结果在 TTL 内复用；文档上传、删除以及向量化状态变化时会主动清空，不必等过期。实测：首页统计首次返回 1 条 → 插入一条文档后立即查询仍为 1（命中缓存）→ TTL 到期后变为 2。
+
+**嵌入向量缓存**：只缓存**单条查询向量**（`embed_query`），同一文本不再重复调用 DashScope——提问是高频重复动作，每次可省 100~300ms 往返与调用费用。文档批量嵌入不入缓存：同一文件有 md5 去重兜底，且一条文档上百个 chunk 全缓存会占用几十 MB 内存。key 含模型名，切换嵌入模型不会串味。
 
 ## 第三章 安装运行指南
 
