@@ -95,7 +95,7 @@ blockquote {
 }
 blockquote p { margin: 0; }
 hr { border: none; border-top: 1px solid #e5e7eb; margin: 18px 0; }
-a { color: #2563eb; text-decoration: none; word-break: keep-all; }
+a { color: #2563eb; text-decoration: none; white-space: nowrap; }
 """
 
 
