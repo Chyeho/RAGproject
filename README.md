@@ -158,9 +158,10 @@ RAGproject_demo/
 │           ├── statistics/              # 统计数据页（ECharts 图表）
 │           ├── settings/                # 系统设置页（账号信息 + 修改密码 + RAG 参数）
 │           └── LoginRegister.vue        # 登录页（不提供自助注册）
-├── scripts/                             # 启动脚本
+├── scripts/                             # 启动与工具脚本
 │   ├── start-backend.ps1                # Windows 后端一键启动脚本
-│   └── start-backend.sh                 # Linux 后端一键启动脚本
+│   ├── start-backend.sh                 # Linux 后端一键启动脚本
+│   └── export_tech_doc.py               # 技术文档导出 PDF（md → HTML → 浏览器打印 → 加页码）
 ├── tests/                               # 单元测试（564 个，运行方式见 tests/README.md）
 ├── docker-compose.yml                   # Docker Compose 编排文件
 ├── .dockerignore                        # Docker 构建忽略规则
