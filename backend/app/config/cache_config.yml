@@ -7,3 +7,8 @@
 ENABLE_ANSWER_CACHE: true
 ANSWER_CACHE_TTL_SECONDS: 1800      # 缓存有效期（秒），默认 30 分钟
 ANSWER_CACHE_MAX_ENTRIES: 500       # 最多缓存条数，超出后淘汰最久未使用
+
+# 统计接口缓存：overview / file-type-distribution / daily-trend / vectorization-status
+# 聚合查询结果，TTL 内重复访问直接复用；文档增删与向量化状态变化时会主动清空
+ENABLE_STATS_CACHE: true
+STATS_CACHE_TTL_SECONDS: 60         # 统计结果有效期（秒）

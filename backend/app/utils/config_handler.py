@@ -44,6 +44,8 @@ CACHE_DEFAULTS = {
     "ENABLE_ANSWER_CACHE": True,        # 答案缓存总开关
     "ANSWER_CACHE_TTL_SECONDS": 1800,   # 缓存有效期（秒）
     "ANSWER_CACHE_MAX_ENTRIES": 500,    # 最大条目数，超出淘汰最久未使用
+    "ENABLE_STATS_CACHE": True,         # 统计接口缓存开关
+    "STATS_CACHE_TTL_SECONDS": 60,      # 统计结果有效期（秒）
 }
 
 

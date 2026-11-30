@@ -553,6 +553,8 @@
 
 ## 4. 统计模块（/api/statistics）
 
+> **短 TTL 缓存**：本模块四个接口都是聚合查询，结果默认缓存 **60 秒**（`cache_config.yml` 的 `ENABLE_STATS_CACHE` / `STATS_CACHE_TTL_SECONDS`）。文档上传、删除、向量化状态变化时会主动清空缓存，因此不会出现「刚上传却看不到」的情况。响应结构与未缓存时完全一致。
+
 ### 4.1 总览统计
 
 `GET /api/statistics/overview`

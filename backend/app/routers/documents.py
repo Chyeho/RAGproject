@@ -18,7 +18,7 @@ from app.dependencies import get_current_user, require_permission
 from app.models.document_chunk import DocumentChunk
 from app.models.documents import Document
 from app.models.users import User
-from app.service.cache import answer_cache
+from app.service.cache import answer_cache, stats_cache
 from app.service.rag.retrieval import bm25_retriever, hybrid_enabled
 from app.service.rag.vector_store import VectorStoreService
 from app.utils.config_handler import qdrant_conf
@@ -89,6 +89,9 @@ async def vectorize_document(document_id: int, file_path: str):
                 doc.vectorize_message = str(e)[:500]
                 session.add(doc)
                 await session.commit()
+    finally:
+        # 无论成功失败，向量化计数都变了，清掉统计缓存（避免最长 60 秒的旧数字）
+        stats_cache.clear()
 
 
 @router.post("/upload")
@@ -155,6 +158,7 @@ async def upload_documents(
     # 知识库内容变化：让答案缓存整体失效（缓存 key 带版本号，旧内容不再命中）
     if saved:
         answer_cache.bump_kb_version()
+        stats_cache.clear()
 
     return ok({"list": saved})
 
@@ -268,6 +272,7 @@ async def delete_document(
 
     # 知识库内容变化：答案缓存整体失效，避免继续引用已删除文档
     answer_cache.bump_kb_version()
+    stats_cache.clear()
 
     logger.info(f"[文档]用户{current_user.id}删除文档 {doc.file_name}（id={document_id}）")
     return ok(None, "删除成功")

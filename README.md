@@ -24,7 +24,7 @@
 - **本地大模型服务**：Ollama（本地模式下运行聊天与嵌入模型，支持自动拉取）
 - **ORM**：SQLModel + SQLAlchemy（异步）
 - **AI问答服务框架**：LangChain
-- **测试框架**：pytest + anyio（552 个单元测试，详见 `tests/README.md`）
+- **测试框架**：pytest + anyio（558 个单元测试，详见 `tests/README.md`）
 
 ### 2.2 项目结构
 
@@ -91,9 +91,10 @@ RAGproject_demo/
 │   │   │   ├── agent/                   # Agent 服务
 │   │   │   │   ├── react_agent.py
 │   │   │   │   └── tools/               # Agent 工具与中间件
-│   │   │   ├── cache/                   # 缓存层（答案缓存：TTL + LRU + 版本号失效）
+│   │   │   ├── cache/                   # 缓存层（答案缓存 TTL+LRU / 通用 TTL 缓存）
 │   │   │   │   ├── __init__.py
-│   │   │   │   └── answer_cache.py
+│   │   │   │   ├── answer_cache.py      # 答案缓存（按知识库版本失效）
+│   │   │   │   └── ttl_cache.py         # 通用 TTL+LRU 缓存（统计接口）
 │   │   │   ├── eval/                    # RAG 评测框架
 │   │   │   │   ├── runner.py            # 检索评测运行器（链路组合 / preset）
 │   │   │   │   ├── metrics.py           # HitRate / 召回率等指标
@@ -159,7 +160,7 @@ RAGproject_demo/
 ├── scripts/                             # 启动脚本
 │   ├── start-backend.ps1                # Windows 后端一键启动脚本
 │   └── start-backend.sh                 # Linux 后端一键启动脚本
-├── tests/                               # 单元测试（552 个，运行方式见 tests/README.md）
+├── tests/                               # 单元测试（558 个，运行方式见 tests/README.md）
 ├── docker-compose.yml                   # Docker Compose 编排文件
 ├── .dockerignore                        # Docker 构建忽略规则
 ├── .gitattributes
@@ -289,8 +290,12 @@ dense_topn=20       bm25_topn=20
 | `ENABLE_ANSWER_CACHE` | `true` | 答案缓存总开关（可用同名环境变量覆盖） |
 | `ANSWER_CACHE_TTL_SECONDS` | `1800` | 单条缓存有效期（秒） |
 | `ANSWER_CACHE_MAX_ENTRIES` | `500` | 最大条目数，超出淘汰最久未使用 |
+| `ENABLE_STATS_CACHE` | `true` | 统计接口缓存总开关 |
+| `STATS_CACHE_TTL_SECONDS` | `60` | 统计结果有效期（秒） |
 
 > 实测：同一问题在两个新会话中分别提问，首次 3.5s 逐 token 输出，二次 **0ms** 返回（`status:cache`）。缓存命中率可通过 `answer_cache.stats()` 获取，尚未接入统计页。
+
+**统计接口缓存**：`overview` / `file-type-distribution` / `daily-trend` / `vectorization-status` 都是聚合查询，结果在 TTL 内复用；文档上传、删除以及向量化状态变化时会主动清空，不必等过期。实测：首页统计首次返回 1 条 → 插入一条文档后立即查询仍为 1（命中缓存）→ TTL 到期后变为 2。
 
 ## 第三章 安装运行指南
 
