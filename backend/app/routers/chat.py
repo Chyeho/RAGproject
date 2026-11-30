@@ -203,6 +203,56 @@ def _sse(payload: dict) -> str:
     return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
 
+# 模型/网络类异常 → 用户可读提示。顺序敏感：先匹配更具体的特征
+_ERROR_RULES: list[tuple[tuple[str, ...], str]] = [
+    (
+        ("incorrect api key", "invalid_api_key", "invalidapikey", "api key provided"),
+        "模型 API Key 无效或未配置：请在 docker/env/.env.dev 中填写 OPENAI_API_KEY（聊天模型）"
+        "与 DASHSCOPE_API_KEY（嵌入/精排），改完后重启后端",
+    ),
+    (
+        ("401", "unauthorized", "authentication"),
+        "模型服务鉴权失败（401）：请检查 docker/env/.env.dev 中的 API Key 是否有效",
+    ),
+    (
+        ("429", "rate limit", "throttl", "quota"),
+        "模型调用超出频率或额度限制，请稍后重试",
+    ),
+    (
+        ("403",),
+        "模型服务拒绝访问（403）：当前 Key 可能没有该模型的调用权限",
+    ),
+    (
+        ("404", "model_not_found", "does not exist"),
+        "模型或接口不存在（404）：请检查 OPENAI_CHAT_MODEL 与 OPENAI_BASE_URL 配置",
+    ),
+    (
+        ("timeout", "timed out"),
+        "模型服务响应超时，请稍后重试；若频繁出现可检查网络或换用更快的模型",
+    ),
+    (
+        ("connection", "connect", "name or service not known", "network", "ssl"),
+        "无法连接模型服务：请检查网络，以及 OPENAI_BASE_URL / Qdrant 地址是否可达",
+    ),
+]
+
+
+def _friendly_error(exc: Exception) -> str:
+    '''把模型厂商的原始报错（常是一大段 JSON）翻译成一句用户能照做的话
+
+    完整堆栈仍由 logger 记录，这里只负责"给用户看什么"。
+    '''
+    raw = str(exc) or exc.__class__.__name__
+    low = raw.lower()
+    for keywords, hint in _ERROR_RULES:
+        if any(k in low for k in keywords):
+            return hint
+    # 兜底：截断，避免把整段 JSON / 堆栈糊到界面上
+    short = raw if len(raw) <= 80 else raw[:80] + "…（完整信息见后端日志）"
+    return f"回答生成失败：{short}"
+
+
+
 async def _save_assistant_message(session: AsyncSession, conversation_id: int,
                                   content: str, citations: list[dict]) -> ChatMessage:
     '''入库助手消息（流式结束后统一写入，保证与引用同源）'''
@@ -313,8 +363,9 @@ async def send_message_stream(
                         logger.error(f"[会话]中断内容入库失败：{str(e)}", exc_info=True)
             raise
         except Exception as e:
+            # 日志留完整堆栈，前端只给一句可照做的提示（厂商原始 JSON 对用户无意义）
             logger.error(f"[会话]流式回答生成失败：{str(e)}", exc_info=True)
-            yield _sse({"type": "error", "message": f"回答生成失败：{str(e)}"})
+            yield _sse({"type": "error", "message": _friendly_error(e)})
 
     return StreamingResponse(
         event_gen(),

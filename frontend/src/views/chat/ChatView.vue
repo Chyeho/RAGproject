@@ -411,7 +411,13 @@ async function handleSend() {
       const idx = messages.value.findIndex((m) => m.id === streamMsg.id)
       if (idx >= 0) messages.value.splice(idx, 1)
     }
-    ElMessage.error(e.message || '发送失败')
+    // 提示停留久一点并允许手动关闭：错误信息通常需要照着去改配置
+    ElMessage({
+      type: 'error',
+      message: e.message || '发送失败',
+      duration: 8000,
+      showClose: true,
+    })
   } finally {
     sending.value = false
     thinking.value = false
