@@ -85,7 +85,8 @@ if ($env:MODEL_MODE -eq "local") {
 
 # 进入 backend 目录并启动
 Set-Location $BackendDir
-Write-Host "[启动] uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 18000" -ForegroundColor Green
+Write-Host "[启动] uv run --frozen uvicorn app.main:app --reload --host 0.0.0.0 --port 18000" -ForegroundColor Green
 Write-Host "============================================================" -ForegroundColor Gray
 
-uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 18000
+# --frozen：严格按 uv.lock 执行，不回写锁文件（避免每次启动都把 uv.lock 改脏）
+uv run --frozen uvicorn app.main:app --reload --host 0.0.0.0 --port 18000
