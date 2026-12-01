@@ -3,6 +3,7 @@ from langchain_core.retrievers import BaseRetriever
 
 from app.service.rag.retrieval import build_retriever
 from app.service.rag.vector_store import VectorStoreService
+from app.service.cache import retrieval_cache, retrieval_cache_enabled
 from app.utils.prompt_loader import load_rag_prompt
 from app.modelFactory.factory import chat_model
 from app.service.history.history_store import get_chat_history
@@ -52,11 +53,23 @@ class RagSummarizeService(object):
     def retrieve(self, query: str, top_k: int | None = None) -> list[Document]:
         '''只检索不生成：供 ReAct 工具复用现有混合检索 + 精排链路
 
+        带检索结果缓存：同一 query 在 TTL 内直接复用片段列表，跳过
+        Qdrant + BM25 + 精排（约 0.8~1.5s）；知识库变更或检索参数热更新后失效。
+        注意缓存的是**未截断**的完整结果，top_k 在命中后本地切分，避免
+        "top_k=3 和 top_k=5" 各存一份。
+
         Args:
             query: 检索问题
             top_k: 可选截断条数；不超过当前链路有效输出条数（当前默认 5）
         '''
-        docs = self.retriever.invoke(query)
+        use_cache = retrieval_cache_enabled()
+        docs = retrieval_cache.get(query) if use_cache else None
+
+        if docs is None:
+            docs = self.retriever.invoke(query)
+            if use_cache:
+                retrieval_cache.set(query, docs)
+
         if top_k is not None and top_k > 0:
             docs = docs[:top_k]
         return docs

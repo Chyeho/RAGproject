@@ -18,3 +18,10 @@ STATS_CACHE_TTL_SECONDS: 60         # 统计结果有效期（秒）
 ENABLE_EMBED_CACHE: true
 EMBED_CACHE_TTL_SECONDS: 86400      # 向量有效期（秒），默认 24 小时
 EMBED_CACHE_MAX_ENTRIES: 500        # 最多缓存条数（1024 维约 32KB/条，500 条约 16MB）
+
+# 检索结果缓存：query → 命中片段，跳过 Qdrant + BM25 + 精排
+# 服务的是答案缓存覆盖不到的场景（有历史的多轮会话、或关闭答案缓存时）
+# 失效：文档上传/删除/向量化完成、检索参数热更新
+ENABLE_RETRIEVAL_CACHE: true
+RETRIEVAL_CACHE_TTL_SECONDS: 600    # 有效期（秒），默认 10 分钟
+RETRIEVAL_CACHE_MAX_ENTRIES: 200    # 最多缓存条数（每条约 5 段文本）
