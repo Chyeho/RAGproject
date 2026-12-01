@@ -16,7 +16,7 @@ from app.database.db import get_session
 from app.dependencies import get_current_user
 from app.models.documents import Document
 from app.models.users import User
-from app.service.cache import stats_cache, stats_cache_enabled
+from app.service.cache import cache_stats, stats_cache, stats_cache_enabled
 
 router = APIRouter(prefix="/api/statistics", tags=["statistics"])
 
@@ -126,3 +126,14 @@ async def vectorization_status(
     if stats_cache_enabled():
         stats_cache.set(key, data)
     return ok(data)
+
+
+@router.get("/cache")
+async def cache_metrics(current_user: User = Depends(get_current_user)):
+    """缓存运行指标（命中率/条目数），供统计页展示
+
+    注意：本接口**不走**统计缓存——它本身就是缓存状态的观测入口，
+    缓存了就会变成"看缓存的状态还得等缓存过期"。
+    命中率是进程内累计值，服务重启后归零。
+    """
+    return ok(cache_stats())

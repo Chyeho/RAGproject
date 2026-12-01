@@ -57,6 +57,37 @@
       <el-icon :size="44"><DataLine /></el-icon>
       <p>暂无文档统计数据，请前往知识库上传文档</p>
     </div>
+
+    <!-- ================= 缓存运行指标 ================= -->
+    <div class="cache-card">
+      <div class="chart-head">
+        <span class="chart-title">缓存命中情况</span>
+        <span class="chart-hint">
+          进程内缓存 · 重启归零 · 综合命中率 {{ (cacheStats.overall.hitRate * 100).toFixed(1) }}%
+        </span>
+      </div>
+      <div class="cache-grid">
+        <div v-for="item in cacheStats.list" :key="item.key" class="cache-item">
+          <div class="cache-item-head">
+            <span class="cache-name">{{ item.name }}</span>
+            <span v-if="item.enabled" class="cache-rate">
+              {{ (item.hitRate * 100).toFixed(1) }}%
+            </span>
+            <el-tag v-else size="small" type="info" effect="plain">已关闭</el-tag>
+          </div>
+          <el-progress
+            :percentage="Math.round(item.hitRate * 100)"
+            :stroke-width="6"
+            :show-text="false"
+            :color="item.enabled ? '#2B4FE0' : '#C9CDD4'"
+          />
+          <div class="cache-meta">
+            命中 {{ item.hits }} · 未命中 {{ item.misses }}<br />
+            条目 {{ item.entries }} / {{ item.maxEntries }}
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -69,6 +100,7 @@ import {
   getFileTypeDistribution,
   getDailyTrend,
   getVectorizationStatus,
+  getCacheStats,
 } from '../../api/statistics'
 import { formatFileSize } from '../../utils/format'
 
@@ -78,6 +110,12 @@ const overview = ref({
   totalSize: 0,
   vectorizeSuccess: 0,
   vectorizeFailed: 0,
+})
+
+// 缓存指标：命中率是进程内累计值，服务重启后归零
+const cacheStats = ref({
+  list: [],
+  overall: { hits: 0, misses: 0, hitRate: 0, entries: 0 },
 })
 
 // ---------------- 图表容器 ----------------
@@ -95,13 +133,15 @@ const SUCCESS_BLUE = '#4A52DF'
 const FAILED_GRAY = '#E5E6EB'
 
 onMounted(async () => {
-  const [ov, fileDist, trend, vecStatus] = await Promise.all([
+  const [ov, fileDist, trend, vecStatus, caches] = await Promise.all([
     getOverview(),
     getFileTypeDistribution(),
     getDailyTrend(30),
     getVectorizationStatus(),
+    getCacheStats(),
   ])
   overview.value = ov
+  cacheStats.value = caches
 
   if (ov.totalDocuments > 0) {
     await nextTick()
@@ -370,6 +410,56 @@ function initRing({ success, failed }) {
   font-size: 14px;
 }
 
+/* ------- 缓存运行指标 ------- */
+.cache-card {
+  padding: 18px 24px 20px;
+  background-color: var(--bg-card);
+  border-radius: 8px;
+  box-shadow: var(--shadow-card);
+}
+
+.cache-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 14px;
+}
+
+.cache-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  background-color: var(--bg-page, #f7f8fa);
+  border-radius: 6px;
+}
+
+.cache-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cache-name {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.cache-rate {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-main);
+  font-variant-numeric: tabular-nums;
+}
+
+.cache-meta {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
 /* ------- 窄屏自适应 ------- */
 @media (max-width: 1280px) {
   .stat-cards {
@@ -378,6 +468,10 @@ function initRing({ success, failed }) {
 
   .chart-row-donut {
     grid-template-columns: 1fr;
+  }
+
+  .cache-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 </style>

@@ -83,6 +83,7 @@
 | 统计 | GET | `/api/statistics/file-type-distribution` | 是 | 文件类型占比 |
 | 统计 | GET | `/api/statistics/daily-trend` | 是 | 近 N 天入库趋势 |
 | 统计 | GET | `/api/statistics/vectorization-status` | 是 | 向量化成功/失败数 |
+| 统计 | GET | `/api/statistics/cache` | 是 | 缓存命中率与条目数（不走缓存） |
 | 设置 | GET | `/api/settings/rag-config` | 是 | 获取全部 RAG 参数 |
 | 设置 | PUT | `/api/settings/rag-config` | 是（`settings:rag`） | 保存并热更新（不重启生效） |
 | 账号 | GET | `/api/admin/users` | 是（`account:manage`） | 账号分页列表 |
@@ -630,9 +631,38 @@
 
 环形图按此渲染。
 
-### 4.5 空状态约定
+### 4.5 缓存运行指标
 
-当 `totalDocuments === 0` 时，前端图表区域整体展示「暂无文档统计数据，请前往知识库上传文档」，不渲染图表。后端仍返回上述结构（各值均为 0）。
+`GET /api/statistics/cache`
+
+> 本接口**不走**统计缓存：它是缓存状态的观测入口，若自身被缓存就成了「查缓存状态还得等缓存过期」。
+
+响应 `data`：
+
+```json
+{
+  "list": [
+    {"key": "answer", "name": "答案缓存", "enabled": true, "entries": 0, "hits": 0,
+     "misses": 0, "hitRate": 0.0, "ttlSeconds": 1800, "maxEntries": 500, "kbVersion": 1},
+    {"key": "retrieval", "name": "检索结果缓存", "enabled": true, "entries": 0, "hits": 0,
+     "misses": 0, "hitRate": 0.0, "ttlSeconds": 600, "maxEntries": 200},
+    {"key": "embedding", "name": "嵌入向量缓存", "enabled": true, "entries": 0, "hits": 0,
+     "misses": 0, "hitRate": 0.0, "ttlSeconds": 86400, "maxEntries": 500},
+    {"key": "stats", "name": "统计接口缓存", "enabled": true, "entries": 4, "hits": 3,
+     "misses": 4, "hitRate": 0.4286, "ttlSeconds": 60, "maxEntries": 32}
+  ],
+  "overall": {"hits": 3, "misses": 4, "hitRate": 0.4286, "entries": 4}
+}
+```
+
+- `hitRate` 为 0~1 的小数，前端按百分比展示；
+- `enabled` 对应 `cache_config.yml` 中各自的开关；
+- 只有 `answer` 带 `kbVersion`（其余缓存失效靠清空，不靠版本号）；
+- **命中率是进程内累计值，服务重启后归零**，不落库、不跨实例汇总。
+
+### 4.6 空状态约定
+
+当 `totalDocuments === 0` 时，前端**图表区域**整体展示「暂无文档统计数据，请前往知识库上传文档」，不渲染图表；后端仍返回上述结构（各值均为 0）。底部的「缓存命中情况」卡片与文档数量无关，始终展示。
 
 ---
 

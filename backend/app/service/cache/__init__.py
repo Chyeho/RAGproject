@@ -49,10 +49,49 @@ def clear_kb_caches() -> None:
     stats_cache.clear()
 
 
+_STAT_FIELDS = ("entries", "hits", "misses", "hitRate", "ttlSeconds", "maxEntries")
+
+
+def cache_stats() -> dict:
+    '''四个缓存当前的运行指标，供统计页展示
+
+    命中率是"进程内累计值"，服务重启后归零——它衡量的是这段运行期内的有效性，
+    不是历史总量，展示时要在界面上说清楚。
+    '''
+    answer_stats = answer_cache.stats()
+    items = [
+        ("answer", "答案缓存", cache_enabled(), answer_stats),
+        ("retrieval", "检索结果缓存", retrieval_cache_enabled(), retrieval_cache.stats()),
+        ("embedding", "嵌入向量缓存", embed_cache_enabled(), embed_cache.stats()),
+        ("stats", "统计接口缓存", stats_cache_enabled(), stats_cache.stats()),
+    ]
+
+    rows: list[dict] = []
+    for key, name, enabled, stats in items:
+        row = {"key": key, "name": name, "enabled": bool(enabled)}
+        row.update({field: stats.get(field, 0) for field in _STAT_FIELDS})
+        if key == "answer":
+            row["kbVersion"] = stats.get("kb_version", 0)
+        rows.append(row)
+
+    hits = sum(row["hits"] for row in rows)
+    misses = sum(row["misses"] for row in rows)
+    total = hits + misses
+    return {
+        "list": rows,
+        "overall": {
+            "hits": hits,
+            "misses": misses,
+            "hitRate": round(hits / total, 4) if total else 0.0,
+            "entries": sum(row["entries"] for row in rows),
+        },
+    }
+
+
 __all__ = [
     "AnswerCache", "answer_cache", "cache_enabled",
     "TTLCache", "stats_cache", "stats_cache_enabled",
     "EmbeddingCache", "embed_cache", "embed_cache_enabled",
     "RetrievalCache", "retrieval_cache", "retrieval_cache_enabled",
-    "clear_kb_caches",
+    "clear_kb_caches", "cache_stats",
 ]

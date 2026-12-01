@@ -24,7 +24,7 @@
 - **本地大模型服务**：Ollama（本地模式下运行聊天与嵌入模型，支持自动拉取）
 - **ORM**：SQLModel + SQLAlchemy（异步）
 - **AI问答服务框架**：LangChain
-- **测试框架**：pytest + anyio（571 个单元测试，详见 `tests/README.md`）
+- **测试框架**：pytest + anyio（575 个单元测试，详见 `tests/README.md`）
 
 ### 2.2 项目结构
 
@@ -163,7 +163,7 @@ RAGproject_demo/
 │   ├── start-backend.ps1                # Windows 后端一键启动脚本
 │   ├── start-backend.sh                 # Linux 后端一键启动脚本
 │   └── export_tech_doc.py               # 技术文档导出 PDF（md → HTML → 浏览器打印 → 加页码）
-├── tests/                               # 单元测试（571 个，运行方式见 tests/README.md）
+├── tests/                               # 单元测试（575 个，运行方式见 tests/README.md）
 ├── docker-compose.yml                   # Docker Compose 编排文件
 ├── .dockerignore                        # Docker 构建忽略规则
 ├── .gitattributes
@@ -302,7 +302,7 @@ dense_topn=20       bm25_topn=20
 | `RETRIEVAL_CACHE_TTL_SECONDS` | `600` | 检索结果有效期（秒） |
 | `RETRIEVAL_CACHE_MAX_ENTRIES` | `200` | 检索结果缓存条数上限 |
 
-> 实测：同一问题在两个新会话中分别提问，首次 3.5s 逐 token 输出，二次 **0ms** 返回（`status:cache`）。缓存命中率可通过 `answer_cache.stats()` 获取，尚未接入统计页。
+> 实测：同一问题在两个新会话中分别提问，首次 3.5s 逐 token 输出，二次 **0ms** 返回（`status:cache`）。命中率与条目数在**统计页底部「缓存命中情况」卡片**中展示（数据来自 `GET /api/statistics/cache`，进程内累计，重启归零）。
 
 **统计接口缓存**：`overview` / `file-type-distribution` / `daily-trend` / `vectorization-status` 都是聚合查询，结果在 TTL 内复用；文档上传、删除以及向量化状态变化时会主动清空，不必等过期。实测：首页统计首次返回 1 条 → 插入一条文档后立即查询仍为 1（命中缓存）→ TTL 到期后变为 2。
 
