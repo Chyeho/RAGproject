@@ -110,3 +110,41 @@ def test_stats_hit_rate():
 ])
 def test_normalize_query(query, expected):
     assert normalize_query(query) == expected
+
+
+class TestContextKey:
+    '''多轮缓存：历史指纹进 key，历史变了不能复用旧答案'''
+
+    def test_same_context_hits(self):
+        cache = _cache()
+        cache.put("那成都呢", "成都 600 元。", context="abc123")
+
+        assert cache.get("那成都呢", context="abc123")["answer"] == "成都 600 元。"
+
+    def test_different_context_misses(self):
+        cache = _cache()
+        cache.put("那成都呢", "成都 600 元。", context="abc123")
+
+        assert cache.get("那成都呢", context="def456") is None
+
+    def test_no_context_does_not_see_multi_turn_entry(self):
+        '''首轮 key 与多轮 key 不能互相命中'''
+        cache = _cache()
+        cache.put("那成都呢", "成都 600 元。", context="abc123")
+
+        assert cache.get("那成都呢") is None
+
+
+def test_history_fingerprint():
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from app.routers.chat import _history_fingerprint
+
+    assert _history_fingerprint([]) == ""
+
+    first = [HumanMessage(content="上海的住宿标准是多少"), AIMessage(content="800 元")]
+    first_again = [HumanMessage(content="上海的住宿标准是多少"), AIMessage(content="800 元")]
+    longer = first + [HumanMessage(content="那成都呢"), AIMessage(content="600 元")]
+
+    assert _history_fingerprint(first) == _history_fingerprint(first_again)
+    assert _history_fingerprint(first) != _history_fingerprint(longer)

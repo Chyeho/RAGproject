@@ -1,5 +1,6 @@
 '''会话路由：会话 CRUD、消息收发（非流式 / 流式 SSE）、引用来源 citations'''
 import asyncio
+import hashlib
 import json
 import time
 from datetime import datetime
@@ -202,6 +203,21 @@ async def build_citations_from_docs(docs, session: AsyncSession) -> list[dict]:
 # ======================================================================
 # 流式问答（SSE）
 # ======================================================================
+def _history_fingerprint(messages: list) -> str:
+    """对话历史指纹：多轮答案缓存的 key 组成部分
+
+    多轮答案依赖完整历史，所以历史必须进 key。历史一变（追加一轮问答）fingerprint
+    就变，旧缓存自然不命中——既不会答非所问，也让「刷新页面再问一次」能命中。
+    首轮历史为空时返回空串，key 与改造前完全一致。
+    """
+    if not messages:
+        return ""
+    raw = "\n".join(
+        f"{getattr(m, 'type', '')}:{getattr(m, 'content', '')}" for m in messages
+    )
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
+
+
 def _sse(payload: dict) -> str:
     '''拼一条 SSE 事件：data: {json}\\n\\n（必须双换行，前端按空行切事件）'''
     return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
@@ -319,13 +335,14 @@ async def send_message_stream(
         citations: list[dict] = []
         parts: list[str] = []
         saved = False
-        # 只缓存「无对话历史的首轮提问」：多轮上下文会改变答案，缓存会答非所问
-        use_cache = cache_enabled() and len(get_chat_history(rag_session).messages) == 0
+        # 多轮也参与缓存，但 key 带上历史指纹：历史一变即失效，不会答非所问
+        cache_context = _history_fingerprint(get_chat_history(rag_session).messages)
+        use_cache = cache_enabled()
         try:
             async with async_session() as stream_session:
                 # ---------- 命中缓存：直接推送已生成的答案，跳过检索与模型调用 ----------
                 cache_started = time.monotonic()
-                cached = answer_cache.get(req.content) if use_cache else None
+                cached = answer_cache.get(req.content, context=cache_context) if use_cache else None
                 if cached:
                     # 缓存命中同样进 trace：瀑布图上就是一根通栏条，便于对比耗时
                     trace = get_trace_recorder().start(req.content)
@@ -384,11 +401,11 @@ async def send_message_stream(
                             stream_session, conv_id, answer, citations
                         )
                         saved = True
-                        # 回填缓存：仅在首轮、答案非空且不是拒答
+                        # 回填缓存：答案非空且不是拒答
                         # （拒答不缓存：调整阈值或补传文档后应立即生效）
                         abstained = bool(event.get("trace", {}).get("abstain"))
                         if use_cache and answer and not abstained:
-                            answer_cache.put(req.content, answer, citations)
+                            answer_cache.put(req.content, answer, citations, context=cache_context)
                         yield _sse({"type": "done", "message": msg_to_dict(saved_msg)})
                         logger.info(
                             f"[会话]用户{current_user.id}会话(id={conv_id})流式问答完成，"

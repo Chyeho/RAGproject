@@ -31,6 +31,13 @@ query_optimize:
   fuse_then_rerank: false
   mode: 'off'
   multi_query_count: 3
+query_rewrite:
+  # 多轮追问改写：把「那成都呢」补全成可独立检索的问题（只用于检索，生成仍用原问题+历史）
+  # mode=auto 只在「问题较短或含指代词」时改写，always 则有历史就改；改写失败自动回退原问题
+  enabled: true
+  mode: auto
+  max_history_turns: 3
+  max_message_chars: 200
 rerank:
   enabled: true
   local_model: BAAI/bge-reranker-v2-m3

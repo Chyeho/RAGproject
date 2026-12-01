@@ -10,7 +10,13 @@ from app.utils.prompt_loader import load_rag_prompt
 from app.modelFactory.factory import chat_model
 from app.service.history.history_store import get_chat_history
 from app.service.observability import current_trace, record_span, span
+from app.service.rag.query.rewrite import (
+    DEFAULT_ANAPHORA_HINTS,
+    needs_rewrite,
+    rewrite_query,
+)
 from app.utils.config_handler import rag_conf, retrieval_conf
+from app.utils.logger_handler import logger
 
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from langchain_core.output_parsers import StrOutputParser
@@ -93,6 +99,38 @@ class RagSummarizeService(object):
 
         record_span("检索", started, meta={"cache_hit": cache_hit, "docs": len(docs)})
         return docs
+
+    def rewrite_for_retrieval(self, query: str, history_messages: list) -> str:
+        '''多轮追问 → 可独立检索的问题；不需要或失败时原样返回
+
+        只影响**检索**：生成仍用原问题 + 历史，保持回答的口语与上下文感。
+        改写失败不抛异常（提示词/网络问题不该让问答挂掉），只记一条 span 便于排查。
+        '''
+        conf = retrieval_conf.get("query_rewrite", {}) or {}
+        if not bool(conf.get("enabled", False)) or not history_messages:
+            return query
+
+        hints = conf.get("anaphora_hints") or DEFAULT_ANAPHORA_HINTS
+        if not needs_rewrite(query, mode=str(conf.get("mode", "auto")), hints=hints):
+            return query
+
+        started = time.monotonic()
+        rewritten, status = rewrite_query(
+            self.chat_model,
+            query,
+            history_messages,
+            max_turns=int(conf.get("max_history_turns", 3) or 3),
+            max_chars=int(conf.get("max_message_chars", 200) or 200),
+        )
+        changed = status == "rewritten"
+        record_span("查询改写", started, meta={"status": status, "changed": changed})
+        if changed:
+            trace = current_trace()
+            if trace is not None:
+                trace.rewritten_query = rewritten
+        elif status == "failed":
+            logger.warning(f"[改写]未采用改写结果，回退原问题：{query!r}")
+        return rewritten
 
     def evaluate_abstain(self, docs: list[Document], has_history: bool = False) -> dict | None:
         '''判断证据是否足够：返回 None 表示放行，否则返回判定详情
@@ -195,7 +233,8 @@ class RagSummarizeService(object):
         return response
 
     def rag_summarize(self, query: str, session_id: str | None = None,
-                      write_history: bool = True) -> tuple[str, list[Document]]:
+                      write_history: bool = True,
+                      retrieval_query: str | None = None) -> tuple[str, list[Document]]:
         """
         手动管理对话历史：从文件读取 -> 检索 -> 生成 -> 写回文件
 
@@ -214,11 +253,16 @@ class RagSummarizeService(object):
         history_obj = get_chat_history(session_id)
         history_messages = history_obj.messages
 
+        # 多轮追问：先把问题补全成可独立检索的形式（调用方已改写时直接复用，避免重复调用模型）
+        search_query = retrieval_query or self.rewrite_for_retrieval(query, history_messages)
+
         # 检索（单独执行，结果同时用于生成上下文与引用拼装）
-        docs = self.retrieve(query)
+        docs = self.retrieve(search_query)
 
         # 证据不足：直接回固定话术，不调用模型（省一次调用，也避免无依据编造）
-        if self.evaluate_abstain(docs, has_history=bool(history_messages)):
+        # 改写成功后问题已可独立检索，可以正常走闸门；改写没生效时仍按「有历史」放行
+        standalone = search_query != query
+        if self.evaluate_abstain(docs, has_history=bool(history_messages) and not standalone):
             response = ABSTAIN_ANSWER
             docs = []
         else:

@@ -58,13 +58,20 @@ class AnswerCache:
     def kb_version(self) -> int:
         return self._kb_version
 
-    def _key(self, query: str) -> str:
-        return f"v{self._kb_version}:{normalize_query(query)}"
+    def _key(self, query: str, context: str = "") -> str:
+        '''缓存键：版本号 + 归一化问题 +（可选）上下文指纹
+
+        多轮问答的答案取决于对话历史，所以历史必须进 key。调用方传历史指纹
+        （见 routers/chat.py），历史一变 key 就变——既不会答非所问，也让
+        "刷新页面再问一遍同一个追问"这种重复操作能命中。
+        '''
+        base = f"v{self._kb_version}:{normalize_query(query)}"
+        return f"{base}\x1f{context}" if context else base
 
     # ---------------- 读写 ----------------
-    def get(self, query: str) -> dict | None:
+    def get(self, query: str, context: str = "") -> dict | None:
         '''命中返回 {"answer":..., "citations":[...]}；未命中或过期返回 None'''
-        key = self._key(query)
+        key = self._key(query, context)
         now = time.monotonic()
         with self._lock:
             item = self._store.get(key)
@@ -81,11 +88,12 @@ class AnswerCache:
             self.hits += 1
             return value
 
-    def put(self, query: str, answer: str, citations: list[dict] | None = None) -> None:
+    def put(self, query: str, answer: str, citations: list[dict] | None = None,
+            context: str = "") -> None:
         '''写入缓存；空答案不入缓存（错误信息不该被缓存）'''
         if not answer:
             return
-        key = self._key(query)
+        key = self._key(query, context)
         # TTL 带抖动：避免同一批问答在同一秒集体过期（见 jitter.py）
         expire_at = time.monotonic() + jittered_ttl(self.ttl)
         with self._lock:

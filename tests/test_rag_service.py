@@ -6,6 +6,17 @@ import pytest
 from langchain_core.messages import HumanMessage, AIMessage
 
 
+@pytest.fixture(autouse=True)
+def _disable_query_rewrite(monkeypatch):
+    """服务层用例不触网：多轮改写默认关闭（改写逻辑由 test_query_rewrite 覆盖）
+
+    这些用例里 chat_model 是真实的 ChatOpenAI 实例，一旦有历史就会真发请求，
+    既慢又要 Key。
+    """
+    from app.utils.config_handler import retrieval_conf
+    monkeypatch.setitem(retrieval_conf, "query_rewrite", {"enabled": False})
+
+
 class TestRagSummarizeServiceInit:
     """测试 RAG 服务初始化"""
 

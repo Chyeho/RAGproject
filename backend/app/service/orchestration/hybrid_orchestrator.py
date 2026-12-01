@@ -75,8 +75,25 @@ class HybridOrchestrator:
             self.react = SimpleReAct()
         return self.react
 
-    def _direct(self, query: str, session_id: str | None):
-        return self._rag_getter().rag_summarize(query, session_id)
+    def _direct(self, query: str, session_id: str | None, retrieval_query: str | None = None):
+        return self._rag_getter().rag_summarize(
+            query, session_id, retrieval_query=retrieval_query
+        )
+
+    def _retrieval_query(self, query: str, session_id: str | None) -> str:
+        '''多轮追问：把检索用的问题补全成独立形式（单轮、关闭、失败都原样返回）
+
+        改写只服务检索；生成仍用原问题 + 历史。异常在这里吞掉——改写是增强项，
+        不能因为它把问答打挂。
+        '''
+        try:
+            history = get_chat_history(_resolve_session_id(session_id)).messages
+            if not history:
+                return query
+            return self._rag_getter().rewrite_for_retrieval(query, history)
+        except Exception as e:
+            logger.warning(f"[编排]查询改写跳过，使用原问题：{e}")
+            return query
 
     def _direct_chat(self, query: str, session_id: str | None) -> str:
         '''非业务直达：不检索、不路由，直接用聊天模型回答（仍复用 RAG 提示词与历史）'''
@@ -88,6 +105,9 @@ class HybridOrchestrator:
         '''主入口：开关关闭时纯直调；开启时按规则路由，ReAct 失败降级直调'''
         trace = self.recorder.start(query)
         bind_trace(trace)                 # 之后检索/生成等深层代码可记录阶段耗时
+        # 多轮追问：先把检索用的问题补全（非业务问题不检索，跳过以免白跑一次模型调用）
+        # 改写耗时单独一根 span，路由计时从改写之后开始，否则瀑布图上路由会虚高
+        search_query = query if is_non_business(query) else self._retrieval_query(query, session_id)
         route_started = time.monotonic()
 
         # 总开关关闭：行为与改造前一致，仅额外记录 route/耗时
@@ -95,7 +115,7 @@ class HybridOrchestrator:
             trace.route = DIRECT
             trace.route_reason = "ENABLE_HYBRID_ROUTER=false，全部走 RAG 直调"
             record_span("路由判定", route_started, meta={"route": DIRECT, "reason": "switch_off"})
-            answer, docs = self._direct(query, session_id)
+            answer, docs = self._direct(query, session_id, search_query)
             return OrchestrationResult(answer, docs, self.recorder.finish(trace, "rag_direct"))
 
         # 非业务问题直达：问候/自我介绍/使用咨询等，跳过检索与规则路由
@@ -112,11 +132,11 @@ class HybridOrchestrator:
                     meta={"route": decision.route, "score": decision.score})
 
         if decision.route == DIRECT:
-            answer, docs = self._direct(query, session_id)
+            answer, docs = self._direct(query, session_id, search_query)
             return OrchestrationResult(answer, docs, self.recorder.finish(trace, "rag_direct"))
 
-        # 复杂通道
-        react_result = self._get_react().run(query, session_id)
+        # 复杂通道（工具检索同样用补全后的问题，否则追问在 ReAct 里也召回不到）
+        react_result = self._get_react().run(search_query, session_id)
         for step in react_result.steps:
             trace.add_step(
                 step=step.get("step", 0), thought=step.get("thought", ""),
@@ -134,7 +154,7 @@ class HybridOrchestrator:
         trace.mark_fallback(react_result.fallback_reason or "unknown")
         logger.warning(f"[编排]ReAct 失败，降级 RAG 直调，原因：{trace.fallback_reason}")
         if bool(hybrid_conf.get("ENABLE_REACT_FALLBACK", True)):
-            answer, docs = self._direct(query, session_id)
+            answer, docs = self._direct(query, session_id, search_query)
             return OrchestrationResult(answer, docs, self.recorder.finish(trace, "rag_direct_fallback"))
 
         answer = "复杂问题分析失败，请稍后重试或简化问题。"
@@ -158,6 +178,9 @@ class HybridOrchestrator:
         '''
         trace = self.recorder.start(query)
         bind_trace(trace)
+        # 多轮追问：先把检索用的问题补全（非业务问题不检索，跳过以免白跑一次模型调用）
+        # 改写耗时单独一根 span，路由计时从改写之后开始，否则瀑布图上路由会虚高
+        search_query = query if is_non_business(query) else self._retrieval_query(query, session_id)
         route_started = time.monotonic()
 
         # 总开关关闭：行为与改造前一致，全部走流式直调
@@ -165,7 +188,8 @@ class HybridOrchestrator:
             trace.route = DIRECT
             trace.route_reason = "ENABLE_HYBRID_ROUTER=false，全部走 RAG 直调"
             record_span("路由判定", route_started, meta={"route": DIRECT, "reason": "switch_off"})
-            async for event in self._stream_direct(query, session_id, trace, "rag_direct"):
+            async for event in self._stream_direct(query, session_id, trace, "rag_direct",
+                                                   retrieval_query=search_query):
                 yield event
             return
 
@@ -185,13 +209,14 @@ class HybridOrchestrator:
                     meta={"route": decision.route, "score": decision.score})
 
         if decision.route == DIRECT:
-            async for event in self._stream_direct(query, session_id, trace, "rag_direct"):
+            async for event in self._stream_direct(query, session_id, trace, "rag_direct",
+                                                   retrieval_query=search_query):
                 yield event
             return
 
         # 复杂通道：工具调用阶段不可流式，先给阶段提示
         yield {"type": "status", "stage": "react"}
-        react_result = await asyncio.to_thread(self._get_react().run, query, session_id)
+        react_result = await asyncio.to_thread(self._get_react().run, search_query, session_id)
         for step in react_result.steps:
             trace.add_step(
                 step=step.get("step", 0), thought=step.get("thought", ""),
@@ -218,7 +243,8 @@ class HybridOrchestrator:
         logger.warning(f"[编排]ReAct 失败，降级 RAG 直调，原因：{trace.fallback_reason}")
         if bool(hybrid_conf.get("ENABLE_REACT_FALLBACK", True)):
             async for event in self._stream_direct(query, session_id, trace,
-                                                   "rag_direct_fallback"):
+                                                   "rag_direct_fallback",
+                                                   retrieval_query=search_query):
                 yield event
             return
 
@@ -227,18 +253,25 @@ class HybridOrchestrator:
                "trace": self.recorder.finish(trace, "react_failed")}
 
     async def _stream_direct(self, query: str, session_id: str | None, trace,
-                             source: str, skip_retrieval: bool = False):
-        '''RAG 直调通道的流式实现：检索 → 推文档 → 逐 token 推正文 → 结束'''
+                             source: str, skip_retrieval: bool = False,
+                             retrieval_query: str | None = None):
+        '''RAG 直调通道的流式实现：检索 → 推文档 → 逐 token 推正文 → 结束
+
+        `retrieval_query`：多轮追问补全后的问题（只有检索用它，生成仍用 query + 历史）
+        '''
         rag = self._rag_getter()
+        search_query = retrieval_query or query
         docs: list = []
         if not skip_retrieval:
             yield {"type": "status", "stage": "retrieving"}
-            # 检索链路是同步的（Qdrant / BM25 / 精排），必须丢线程池，否则阻塞事件循环
-            docs = await asyncio.to_thread(rag.retrieve, query)
+            # 检索链路是同步的（Qdrant / 向量库 / 精排），必须丢线程池，否则阻塞事件循环
+            docs = await asyncio.to_thread(rag.retrieve, search_query)
 
-            # 证据不足：不调用模型，直接推固定话术（多轮追问会跳过该判定）
+            # 证据不足：不调用模型，直接推固定话术
+            # 改写成功后问题已可独立检索，闸门正常生效；改写没生效时仍按「有历史」放行
             has_history = bool(get_chat_history(_resolve_session_id(session_id)).messages)
-            if rag.evaluate_abstain(docs, has_history=has_history):
+            standalone = search_query != query
+            if rag.evaluate_abstain(docs, has_history=has_history and not standalone):
                 yield {"type": "documents", "documents": []}
                 yield {"type": "token", "t": ABSTAIN_ANSWER}
                 _write_history(session_id, query, ABSTAIN_ANSWER)

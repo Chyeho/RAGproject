@@ -379,7 +379,7 @@
 >
 > **证据不足拒答**：检索后若 top1 精排分数低于 `rerank.abstain_min_score`（默认 0.18），事件序列为 `status:retrieving` → `citations:[]` → 单个 `token`（固定话术）→ `done`，**不调用大模型**；`done` 返回的 trace 中 `answer_source="abstain"`、`abstain=true`。有对话历史的追问会跳过该判定，保证「那成都呢」这类问题仍可作答。
 >
-> **答案缓存**：仅**无对话历史的首轮提问**参与缓存（多轮上下文会改变答案，故不入缓存）。命中时事件序列为 `status:cache` → `citations` → 单个 `token`（整段答案）→ `done`，延迟从秒级降到毫秒级；上传或删除文档会使缓存整体失效。开关与 TTL 见 `backend/app/config/cache_config.yml`。
+> **答案缓存**：首轮与多轮都参与缓存，但 **key 带上对话历史指纹**（历史内容一变即不命中），所以不会答非所问；历史为空时 key 与首轮完全一致。命中时事件序列为 `status:cache` → `citations` → 单个 `token`（整段答案）→ `done`，延迟从秒级降到毫秒级；上传或删除文档会使缓存整体失效。开关与 TTL 见 `backend/app/config/cache_config.yml`。
 >
 > **引用与正文同源**：`citations` 来自本次检索结果，不会为了拼引用二次检索。
 >
@@ -435,6 +435,7 @@
   "matched_rules": ["compare"],
   "route_score": 2,
   "tool_calls": 3,
+  "rewritten_query": "成都的住宿标准是多少",
   "abstain": false,
   "abstain_reason": null,
   "abstain_score": null,
