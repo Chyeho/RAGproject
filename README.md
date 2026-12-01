@@ -24,7 +24,7 @@
 - **本地大模型服务**：Ollama（本地模式下运行聊天与嵌入模型，支持自动拉取）
 - **ORM**：SQLModel + SQLAlchemy（异步）
 - **AI问答服务框架**：LangChain
-- **测试框架**：pytest + anyio（581 个单元测试，详见 `tests/README.md`）
+- **测试框架**：pytest + anyio（591 个单元测试，详见 `tests/README.md`）
 
 ### 2.2 项目结构
 
@@ -164,7 +164,7 @@ RAGproject_demo/
 │   ├── start-backend.ps1                # Windows 后端一键启动脚本
 │   ├── start-backend.sh                 # Linux 后端一键启动脚本
 │   └── export_tech_doc.py               # 技术文档导出 PDF（md → HTML → 浏览器打印 → 加页码）
-├── tests/                               # 单元测试（581 个，运行方式见 tests/README.md）
+├── tests/                               # 单元测试（591 个，运行方式见 tests/README.md）
 ├── docker-compose.yml                   # Docker Compose 编排文件
 ├── .dockerignore                        # Docker 构建忽略规则
 ├── .gitattributes
@@ -275,8 +275,8 @@ dense_topn=20       bm25_topn=20
 | `REACT_TIMEOUT_MS` / `TOOL_TIMEOUT_MS` | `30000` / `10000` | ReAct 总超时 / 单次工具超时 |
 | `ENABLE_REACT_FALLBACK` | `true` | ReAct 失败时是否降级回 RAG 直调 |
 | `ROUTER_RULES_PATH` | `config/router_rules.yml` | 路由规则文件（强/弱规则、权重、阈值） |
-| `LOG_TRACE_LEVEL` | `summary` | trace 级别：`off` / `summary` / `full`（full 含每轮 thought/action/observation） |
-| `ENABLE_TRACE_API` | `false` | 是否开放 `/api/debug/trace` 调试查询接口 |
+| `LOG_TRACE_LEVEL` | `full` | trace 级别：`off` / `summary` / `full`（full 含每轮 thought/action/observation；阶段耗时 `spans` 始终落盘） |
+| `ENABLE_TRACE_API` | `true` | 是否开放 `/api/debug/traces`（列表）与 `/api/debug/trace/{id}`（回放），**仅 admin** |
 
 > **一键关闭**：设置环境变量 `ENABLE_HYBRID_ROUTER=false`（优先级高于 YAML）或直接改 YAML，即可完全回到纯 RAG 直调，无需改代码。
 

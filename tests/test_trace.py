@@ -64,3 +64,169 @@ class TestTraceRecorder:
         recorder.finish(trace, "rag_direct")
         assert list(tmp_path.glob("*.jsonl")) == []
         assert recorder.get(trace.trace_id) is None
+
+
+class TestSpans:
+    '''阶段耗时（瀑布图数据源）'''
+
+    def test_add_span_and_offsets(self):
+        trace = Trace(query="q")
+        trace.add_span("路由判定", 0, 3, {"route": "rag_direct"})
+        trace.add_span_since("检索", trace._start_monotonic + 0.5)   # 0.5s 处开始
+
+        spans = trace.to_dict()["spans"]
+        assert spans[0]["name"] == "路由判定" and spans[0]["duration_ms"] == 3
+        assert spans[1]["start_ms"] >= 400            # 允许轻微调度误差
+
+    def test_spans_kept_when_steps_ignored(self):
+        '''summary 级别不落 steps，但 spans 必须保留（瀑布图依赖）'''
+        trace = Trace(query="q")
+        trace.add_span("生成", 0, 100)
+        data = trace.to_dict(include_steps=False)
+        assert "steps" not in data
+        assert data["spans"][0]["name"] == "生成"
+
+    def test_record_span_without_trace_is_noop(self):
+        from app.service.observability import clear_trace, record_span
+        clear_trace()
+        record_span("检索", 0.0)          # 不应该抛异常
+
+    def test_bind_trace_and_span_context(self):
+        from app.service.observability import bind_trace, clear_trace, span
+
+        trace = Trace(query="q")
+        bind_trace(trace)
+        try:
+            with span("生成", mode="sync"):
+                pass
+        finally:
+            clear_trace()
+
+        assert trace.spans[0]["name"] == "生成"
+        assert trace.spans[0]["meta"]["mode"] == "sync"
+        assert trace.spans[0]["duration_ms"] >= 0
+
+
+class TestListTraces:
+    def test_list_desc_and_filter(self, tmp_path):
+        from app.service.observability.trace import list_traces
+
+        recorder = TraceRecorder(trace_dir=str(tmp_path), log_level="summary")
+        for query, route in [("考勤制度", "rag_direct"), ("你好", "non_business"), ("报销标准", "rag_direct")]:
+            trace = recorder.start(query)
+            trace.route = route
+            recorder.finish(trace, "rag_direct")
+
+        import app.service.observability.trace as module
+        original = module._default_recorder
+        module._default_recorder = recorder
+        try:
+            data = list_traces(page=1, size=10)
+            assert data["total"] == 3
+            assert data["list"][0]["query"] == "报销标准"       # 新的在前
+
+            filtered = list_traces(page=1, size=10, keyword="考勤")
+            assert filtered["total"] == 1
+
+            by_route = list_traces(page=1, size=10, route="non_business")
+            assert by_route["total"] == 1
+
+            paged = list_traces(page=2, size=2)
+            assert len(paged["list"]) == 1 and paged["total"] == 3
+        finally:
+            module._default_recorder = original
+
+    def test_list_empty_when_off(self, tmp_path):
+        from app.service.observability.trace import list_traces
+        import app.service.observability.trace as module
+
+        recorder = TraceRecorder(trace_dir=str(tmp_path), log_level="off")
+        original = module._default_recorder
+        module._default_recorder = recorder
+        try:
+            assert list_traces()["total"] == 0
+        finally:
+            module._default_recorder = original
+
+
+class TestSpans:
+    '''阶段耗时（瀑布图数据源）'''
+
+    def test_add_span_and_offsets(self):
+        trace = Trace(query="q")
+        trace.add_span("路由判定", 0, 3, {"route": "rag_direct"})
+        trace.add_span_since("检索", trace._start_monotonic + 0.5)   # 0.5s 处开始
+
+        spans = trace.to_dict()["spans"]
+        assert spans[0]["name"] == "路由判定" and spans[0]["duration_ms"] == 3
+        assert spans[1]["start_ms"] >= 400            # 允许轻微调度误差
+
+    def test_spans_kept_when_steps_ignored(self):
+        '''summary 级别不落 steps，但 spans 必须保留（瀑布图依赖）'''
+        trace = Trace(query="q")
+        trace.add_span("生成", 0, 100)
+        data = trace.to_dict(include_steps=False)
+        assert "steps" not in data
+        assert data["spans"][0]["name"] == "生成"
+
+    def test_record_span_without_trace_is_noop(self):
+        from app.service.observability import clear_trace, record_span
+        clear_trace()
+        record_span("检索", 0.0)          # 不应该抛异常
+
+    def test_bind_trace_and_span_context(self):
+        from app.service.observability import bind_trace, clear_trace, span
+
+        trace = Trace(query="q")
+        bind_trace(trace)
+        try:
+            with span("生成", mode="sync"):
+                pass
+        finally:
+            clear_trace()
+
+        assert trace.spans[0]["name"] == "生成"
+        assert trace.spans[0]["meta"]["mode"] == "sync"
+        assert trace.spans[0]["duration_ms"] >= 0
+
+
+class TestListTraces:
+    def test_list_desc_and_filter(self, tmp_path):
+        from app.service.observability.trace import list_traces
+
+        recorder = TraceRecorder(trace_dir=str(tmp_path), log_level="summary")
+        for query, route in [("考勤制度", "rag_direct"), ("你好", "non_business"), ("报销标准", "rag_direct")]:
+            trace = recorder.start(query)
+            trace.route = route
+            recorder.finish(trace, "rag_direct")
+
+        import app.service.observability.trace as module
+        original = module._default_recorder
+        module._default_recorder = recorder
+        try:
+            data = list_traces(page=1, size=10)
+            assert data["total"] == 3
+            assert data["list"][0]["query"] == "报销标准"       # 新的在前
+
+            filtered = list_traces(page=1, size=10, keyword="考勤")
+            assert filtered["total"] == 1
+
+            by_route = list_traces(page=1, size=10, route="non_business")
+            assert by_route["total"] == 1
+
+            paged = list_traces(page=2, size=2)
+            assert len(paged["list"]) == 1 and paged["total"] == 3
+        finally:
+            module._default_recorder = original
+
+    def test_list_empty_when_off(self, tmp_path):
+        from app.service.observability.trace import list_traces
+        import app.service.observability.trace as module
+
+        recorder = TraceRecorder(trace_dir=str(tmp_path), log_level="off")
+        original = module._default_recorder
+        module._default_recorder = recorder
+        try:
+            assert list_traces()["total"] == 0
+        finally:
+            module._default_recorder = original

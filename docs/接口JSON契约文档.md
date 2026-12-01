@@ -389,11 +389,35 @@
 
 行为：删除该会话全部消息记录，并清空对应的 RAG 历史文件，避免后续回答仍记忆已清空的上下文。
 
-### 2.9 调试 trace 查询（可选）
+### 2.9 链路追踪（可选，仅 admin）
+
+两个接口都要求登录且为 **管理员**（trace 含提问原文与命中文档片段，属运营数据）；
+`ENABLE_TRACE_API=false` 时统一返回 `4044`「调试 trace 接口未开启」。
+
+#### 2.9.1 trace 列表
+
+`GET /api/debug/traces?page=1&size=20&q=&route=`
+
+- `q`：按提问关键词模糊匹配；`route`：按路由精确过滤（`rag_direct` / `non_business` / `react` / `cache_hit`）。
+- 顺序为**新的在前**；默认读取当日与昨日的 JSONL，只返回轻量字段，不含 `spans` / `steps`。
+
+响应 `data`：
+
+```json
+{
+  "list": [
+    {"trace_id": "c9da7ad8...", "query": "公司的考勤制度是什么", "route": "rag_direct",
+     "route_reason": "", "answer_source": "rag_direct", "fallback": false,
+     "tool_calls": 0, "total_ms": 1406, "started_at": "2026-12-01T21:13:48.412"}
+  ],
+  "total": 7, "page": 1, "size": 20
+}
+```
+
+#### 2.9.2 trace 详情
 
 `GET /api/debug/trace/{trace_id}`
 
-- 仅当 `ENABLE_TRACE_API=true` 时开放；否则返回 `4044`「调试 trace 接口未开启」。
 - `traceId` 不存在或已过期返回 `4045`。
 
 响应 `data`：
@@ -412,6 +436,11 @@
   "answer_source": "react",
   "total_ms": 18698,
   "started_at": "2026-10-28T16:21:51.123",
+  "spans": [
+    {"name": "路由判定", "start_ms": 0, "duration_ms": 6, "meta": {"route": "rag_direct", "score": 0}},
+    {"name": "检索", "start_ms": 7, "duration_ms": 688, "meta": {"cache_hit": false, "docs": 5}},
+    {"name": "生成", "start_ms": 704, "duration_ms": 702, "meta": {"mode": "stream", "chars": 19}}
+  ],
   "steps": [
     {
       "step": 1,
@@ -426,6 +455,10 @@
 ```
 
 > `LOG_TRACE_LEVEL=summary` 时落盘不含 `steps`，接口仍返回内存缓存中的完整 trace（进程内最近 200 条）；`off` 时不缓存也不落盘。
+>
+> **`spans` 与日志级别无关，始终落盘**——它是一次问答的阶段耗时（路由判定 / 检索 / 生成 / 缓存命中），用于前端瀑布图。`start_ms` 是相对本次请求开始的偏移，`duration_ms` 是该阶段耗时；某段时间没有任何 span 覆盖（例如提示词组装），瀑布图上会呈现为空隙，这是真实数据，不做补齐。
+>
+> 命中答案缓存时 `route="cache_hit"`、`answer_source="answer_cache"`，只有一个 `缓存命中` span，总耗时通常小于 20ms。
 
 ---
 

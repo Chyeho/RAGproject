@@ -1,4 +1,6 @@
 '''RAG总结服务类（P4：rag_summarize 返回 (answer, retrieved_docs)，检索与引用同源）'''
+import time
+
 from langchain_core.retrievers import BaseRetriever
 
 from app.service.rag.retrieval import build_retriever
@@ -7,6 +9,7 @@ from app.service.cache import retrieval_cache, retrieval_cache_enabled
 from app.utils.prompt_loader import load_rag_prompt
 from app.modelFactory.factory import chat_model
 from app.service.history.history_store import get_chat_history
+from app.service.observability import record_span, span
 from app.utils.config_handler import rag_conf
 
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
@@ -62,8 +65,10 @@ class RagSummarizeService(object):
             query: 检索问题
             top_k: 可选截断条数；不超过当前链路有效输出条数（当前默认 5）
         '''
+        started = time.monotonic()
         use_cache = retrieval_cache_enabled()
         docs = retrieval_cache.get(query) if use_cache else None
+        cache_hit = docs is not None
 
         if docs is None:
             docs = self.retriever.invoke(query)
@@ -72,13 +77,16 @@ class RagSummarizeService(object):
 
         if top_k is not None and top_k > 0:
             docs = docs[:top_k]
+
+        record_span("检索", started, meta={"cache_hit": cache_hit, "docs": len(docs)})
         return docs
 
     def _generate(self, query: str, docs: list[Document], history_messages: list) -> str:
         '''基于已检索文档与历史生成回答（检索与生成分离）'''
-        return self.chain.invoke(
-            {"input": query, "history": history_messages, "context": format_document(docs)}
-        )
+        with span("生成", mode="sync", docs=len(docs)):
+            return self.chain.invoke(
+                {"input": query, "history": history_messages, "context": format_document(docs)}
+            )
 
     async def astream_answer(self, query: str, docs: list[Document], session_id: str | None = None,
                              write_history: bool = True):
@@ -94,6 +102,7 @@ class RagSummarizeService(object):
         history_messages = history_obj.messages
 
         collected: list[str] = []
+        started = time.monotonic()
         try:
             async for piece in self.chain.astream(
                 {"input": query, "history": history_messages, "context": format_document(docs)}
@@ -107,6 +116,8 @@ class RagSummarizeService(object):
                     HumanMessage(content=query),
                     AIMessage(content="".join(collected)),
                 ])
+            # 生成阶段耗时（流式：从首字请求到最后一段）
+            record_span("生成", started, meta={"mode": "stream", "chars": len("".join(collected))})
 
     def summarize(self, query: str, docs: list[Document], session_id: str | None = None,
                   write_history: bool = False) -> str:

@@ -1,6 +1,7 @@
 '''会话路由：会话 CRUD、消息收发（非流式 / 流式 SSE）、引用来源 citations'''
 import asyncio
 import json
+import time
 from datetime import datetime
 
 import anyio
@@ -20,6 +21,7 @@ from app.models.documents import Document
 from app.models.users import User
 from app.service.cache import answer_cache, cache_enabled
 from app.service.history.history_store import delete_chat_history, get_chat_history
+from app.service.observability import bind_trace, get_trace_recorder, record_span
 from app.service.orchestration import get_orchestrator
 from app.utils.logger_handler import logger
 
@@ -322,8 +324,16 @@ async def send_message_stream(
         try:
             async with async_session() as stream_session:
                 # ---------- 命中缓存：直接推送已生成的答案，跳过检索与模型调用 ----------
+                cache_started = time.monotonic()
                 cached = answer_cache.get(req.content) if use_cache else None
                 if cached:
+                    # 缓存命中同样进 trace：瀑布图上就是一根通栏条，便于对比耗时
+                    trace = get_trace_recorder().start(req.content)
+                    bind_trace(trace)
+                    trace.route = "cache_hit"
+                    trace.route_reason = "命中答案缓存：跳过检索与模型调用"
+                    record_span("缓存命中", cache_started, meta={"source": "answer_cache"})
+
                     answer = cached.get("answer") or ""
                     citations = cached.get("citations") or []
                     yield _sse({"type": "status", "stage": "cache"})
@@ -342,6 +352,7 @@ async def send_message_stream(
                         stream_session, conv_id, answer, citations
                     )
                     saved = True
+                    get_trace_recorder().finish(trace, "answer_cache")
                     yield _sse({"type": "done", "message": msg_to_dict(saved_msg)})
                     logger.info(
                         f"[会话]用户{current_user.id}会话(id={conv_id})命中答案缓存，"

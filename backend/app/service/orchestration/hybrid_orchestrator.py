@@ -2,13 +2,19 @@
 '''混合编排入口：配置开关 → 规则路由 → RAG 直调 / ReAct → 降级 → trace'''
 import asyncio
 import threading
+import time
 from dataclasses import dataclass, field
 
 from langchain_core.messages import AIMessage, HumanMessage
 
 from app.service.agent.simple_react import SimpleReAct
 from app.service.history.history_store import get_chat_history
-from app.service.observability.trace import TraceRecorder, get_trace_recorder
+from app.service.observability.trace import (
+    TraceRecorder,
+    bind_trace,
+    get_trace_recorder,
+    record_span,
+)
 from app.service.rag import registry
 from app.service.routing.business_intent import is_non_business
 from app.service.routing.rule_router import DIRECT, RuleRouter, get_rule_router
@@ -80,11 +86,14 @@ class HybridOrchestrator:
     def answer(self, query: str, session_id: str | None = None) -> OrchestrationResult:
         '''主入口：开关关闭时纯直调；开启时按规则路由，ReAct 失败降级直调'''
         trace = self.recorder.start(query)
+        bind_trace(trace)                 # 之后检索/生成等深层代码可记录阶段耗时
+        route_started = time.monotonic()
 
         # 总开关关闭：行为与改造前一致，仅额外记录 route/耗时
         if not bool(hybrid_conf.get("ENABLE_HYBRID_ROUTER", False)):
             trace.route = DIRECT
             trace.route_reason = "ENABLE_HYBRID_ROUTER=false，全部走 RAG 直调"
+            record_span("路由判定", route_started, meta={"route": DIRECT, "reason": "switch_off"})
             answer, docs = self._direct(query, session_id)
             return OrchestrationResult(answer, docs, self.recorder.finish(trace, "rag_direct"))
 
@@ -92,11 +101,14 @@ class HybridOrchestrator:
         if is_non_business(query):
             trace.route = NON_BUSINESS
             trace.route_reason = "非业务问题直达：跳过检索与规则路由"
+            record_span("路由判定", route_started, meta={"route": NON_BUSINESS})
             answer = self._direct_chat(query, session_id)
             return OrchestrationResult(answer, [], self.recorder.finish(trace, "direct_llm"))
 
         decision = self._get_router().route(query)
         trace.set_route(decision)
+        record_span("路由判定", route_started,
+                    meta={"route": decision.route, "score": decision.score})
 
         if decision.route == DIRECT:
             answer, docs = self._direct(query, session_id)
@@ -144,11 +156,14 @@ class HybridOrchestrator:
         前端表现与直调通道一致（引用/正文/结束三类事件齐全）。
         '''
         trace = self.recorder.start(query)
+        bind_trace(trace)
+        route_started = time.monotonic()
 
         # 总开关关闭：行为与改造前一致，全部走流式直调
         if not bool(hybrid_conf.get("ENABLE_HYBRID_ROUTER", False)):
             trace.route = DIRECT
             trace.route_reason = "ENABLE_HYBRID_ROUTER=false，全部走 RAG 直调"
+            record_span("路由判定", route_started, meta={"route": DIRECT, "reason": "switch_off"})
             async for event in self._stream_direct(query, session_id, trace, "rag_direct"):
                 yield event
             return
@@ -157,6 +172,7 @@ class HybridOrchestrator:
         if is_non_business(query):
             trace.route = NON_BUSINESS
             trace.route_reason = "非业务问题直达：跳过检索与规则路由"
+            record_span("路由判定", route_started, meta={"route": NON_BUSINESS})
             async for event in self._stream_direct(query, session_id, trace, "direct_llm",
                                                     skip_retrieval=True):
                 yield event
@@ -164,6 +180,8 @@ class HybridOrchestrator:
 
         decision = self._get_router().route(query)
         trace.set_route(decision)
+        record_span("路由判定", route_started,
+                    meta={"route": decision.route, "score": decision.score})
 
         if decision.route == DIRECT:
             async for event in self._stream_direct(query, session_id, trace, "rag_direct"):
