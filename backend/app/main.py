@@ -7,7 +7,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from app.database.db import async_session, init_db
-from app.routers import admin, auth, chat, debug, documents, settings, statistics
+from app.routers import admin, auth, chat, debug, documents, eval_report, settings, statistics
 from app.service.account_service import seed_admins
 from app.service.rag.retrieval import bm25_retriever, fetch_chunk_documents, hybrid_enabled
 from app.utils.config_handler import hybrid_conf
@@ -78,6 +78,8 @@ app.include_router(chat.router)
 app.include_router(documents.router)
 app.include_router(statistics.router)
 app.include_router(settings.router)
+# 评测中心：只读陈列 docs/rag_eval_reports 下的历史报告（仅 admin）
+app.include_router(eval_report.router)
 # 调试 trace 接口：生产默认关闭，演示环境通过 ENABLE_TRACE_API=true 开启
 if bool(hybrid_conf.get("ENABLE_TRACE_API", False)):
     app.include_router(debug.router)

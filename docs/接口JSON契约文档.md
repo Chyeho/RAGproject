@@ -84,6 +84,8 @@
 | 统计 | GET | `/api/statistics/daily-trend` | 是 | 近 N 天入库趋势 |
 | 统计 | GET | `/api/statistics/vectorization-status` | 是 | 向量化成功/失败数 |
 | 统计 | GET | `/api/statistics/cache` | 是 | 缓存命中率与条目数（不走缓存） |
+| 评测 | GET | `/api/eval/reports` | 是（`account:manage`） | 评测报告列表（仅指标） |
+| 评测 | GET | `/api/eval/report/{id}` | 是（`account:manage`） | 单份报告详情（可只看未命中、分页） |
 | 设置 | GET | `/api/settings/rag-config` | 是 | 获取全部 RAG 参数 |
 | 设置 | PUT | `/api/settings/rag-config` | 是（`settings:rag`） | 保存并热更新（不重启生效） |
 | 账号 | GET | `/api/admin/users` | 是（`account:manage`） | 账号分页列表 |
@@ -925,6 +927,47 @@
 | 非管理员调用 | 3002（HTTP 403） |
 
 ---
+
+## 6.5 评测中心（/api/eval，只读，仅 admin）
+
+评测报告由离线脚本产出并归档在 `docs/rag_eval_reports/`，接口只负责陈列，**不支持在线触发评测**。
+
+### 6.5.1 报告列表
+
+`GET /api/eval/reports`
+
+响应 `data`：
+
+```json
+{
+  "list": [
+    {"id": "2026-10-26/20261026_183124_P4/20261026_183124_P4",
+     "tag": "P4", "preset": "hybrid", "mode": "retrieval",
+     "finished_at": "2026-10-26T18:31:24", "num_questions": 260,
+     "hitRateDoc": 0.8115, "hitRatePassage": 0.7846, "recallContent": 0.7881,
+     "mrrDoc": 0.9, "faithfulness": null, "relevancy": null, "datasetMd5": "..."}
+  ],
+  "root": "<报告目录绝对路径>"
+}
+```
+
+- 只返回指标摘要，不含 `details`（单份可达数 MB）；
+- `mode=retrieval` 的报告**没有** `faithfulness` / `relevancy`（未跑生成判分），页面显示「本次未评测」；
+- 非标准结构的报告（如 A/B 分组实验 `{meta, groups}`）会被跳过，不影响列表。
+
+### 6.5.2 报告详情
+
+`GET /api/eval/report/{report_id}?missed_only=false&limit=100&offset=0`
+
+- `report_id` 为列表返回的 `id`（相对路径去掉 `.json`）；
+- `missed_only=true` 只返回文档级未命中的题；`limit` 上限 500；
+- 路径解析后必须仍在报告根目录内，越界返回 `4003`；报告不存在返回 `4045`。
+
+响应 `data`：`meta` / `retrieval` / `retrieval_by_type` / `retrieval_by_source_file` / `generation` / `details`（分页后）/ `detailsTotal`。
+
+`details` 单题字段：`qid`、`question`、`ground_truth_answer`、`question_type`、`source_file`、`doc_hit`、`passage_hit`、`best_overlap`、`retrieved[]`、`answer`、`faithfulness`、`answer_relevancy`。
+
+> 报告目录可用环境变量 `EVAL_REPORT_DIR` 覆盖（容器部署时挂载用）；目录不存在时列表返回空数组并带 `message`，前端据此提示，不报错。
 
 ## 7. 数据库表 ↔ 接口字段映射（后端实现参考）
 

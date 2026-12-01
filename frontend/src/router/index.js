@@ -41,6 +41,12 @@ const routes = [
         meta: { title: '系统设置' },
       },
       {
+        path: 'eval',
+        name: 'Eval',
+        component: () => import('../views/eval/EvalView.vue'),
+        meta: { title: '评测中心', requiresPermission: 'accountManage' },
+      },
+      {
         path: 'traces',
         name: 'Traces',
         component: () => import('../views/traces/TraceView.vue'),

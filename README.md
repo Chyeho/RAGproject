@@ -24,7 +24,7 @@
 - **本地大模型服务**：Ollama（本地模式下运行聊天与嵌入模型，支持自动拉取）
 - **ORM**：SQLModel + SQLAlchemy（异步）
 - **AI问答服务框架**：LangChain
-- **测试框架**：pytest + anyio（603 个单元测试，详见 `tests/README.md`）
+- **测试框架**：pytest + anyio（608 个单元测试，详见 `tests/README.md`）
 
 ### 2.2 项目结构
 
@@ -85,7 +85,8 @@ RAGproject_demo/
 │   │   │   ├── chat.py                  # 会话 CRUD + 问答 + 引用来源
 │   │   │   ├── documents.py             # 文档上传/列表/预览/下载/删除
 │   │   │   ├── settings.py              # RAG 全参数读写与热更新
-│   │   │   └── statistics.py            # 统计数据查询
+│   │   │   ├── statistics.py            # 统计数据查询
+│   │   └── eval_report.py           # 评测报告只读陈列（列表 / 详情）
 │   │   ├── service/                     # 业务服务层
 │   │   │   ├── account_service.py       # 账号服务（管理员初始化/建号/重置密码/审计）
 │   │   │   ├── agent/                   # Agent 服务
@@ -160,6 +161,7 @@ RAGproject_demo/
 │           ├── chat/                    # Bot 问答页（会话管理 + 引用溯源）
 │           ├── knowledge/               # 知识库页（文档表格 + 上传/预览/删除）
 │           ├── statistics/              # 统计数据页（ECharts 图表 + 缓存命中卡片）
+│           ├── eval/                     # 评测中心页（历史评测报告，仅管理员）
 │           ├── traces/                  # 链路追踪页（阶段耗时瀑布，仅管理员）
 │           ├── settings/                # 系统设置页（账号信息 + 修改密码 + RAG 参数）
 │           └── LoginRegister.vue        # 登录页（不提供自助注册）
@@ -169,7 +171,7 @@ RAGproject_demo/
 │   ├── export_tech_doc.py               # 技术文档导出 PDF（md → HTML → 浏览器打印 → 加页码）
 │   ├── calibrate_abstain.py             # 拒答阈值标定（正/负样本扫描，输出推荐值）
 │   └── abstain_samples.json             # 标定样本（29 正 / 25 负）
-├── tests/                               # 单元测试（603 个，运行方式见 tests/README.md）
+├── tests/                               # 单元测试（608 个，运行方式见 tests/README.md）
 ├── docker-compose.yml                   # Docker Compose 编排文件
 ├── .dockerignore                        # Docker 构建忽略规则
 ├── .gitattributes
@@ -330,6 +332,17 @@ dense_topn=20       bm25_topn=20
 - **配置**：`ENABLE_TRACE_API` 默认 `true`，`LOG_TRACE_LEVEL` 默认 `full`（`summary` 时不落盘 steps，但 **spans 始终落盘**）。
 
 > 实测一次 RAG 直调：总计 **1.41s** = 路由判定 6ms + 检索 688ms + 生成 702ms；命中答案缓存时 `route=cache_hit`，总计 **19ms**，瀑布上只有一根「缓存命中」条——这两个数字放在一起就是缓存价值的直接证据。
+
+### 2.7 评测中心
+
+检索链路的每一次 A/B 对照都由离线脚本（`service/eval/runner.py`）产出 JSON 报告，归档在 `docs/rag_eval_reports/`。评测中心页把这些**历史报告**陈列出来，**不在线触发评测**——一次评测要跑数百次检索与 LLM 判分，不是 HTTP 请求该做的事。
+
+- **接口**：`GET /api/eval/reports`（列表，只回指标）、`GET /api/eval/report/{id}`（详情，支持 `missed_only` 过滤与分页），均仅 admin；
+- **页面**：左侧报告列表，右侧指标卡（文档级/片段级 HitRate、内容召回、忠实度）+ 指标趋势 + 题型表现 + A/B 对比 + 单题下钻（可展开看检索片段、标准答案与模型回答）；
+- **两处刻意的设计**：
+  - **趋势图按题集分开画**——80 题集与 260 题集难度不同，混在一条线上会得出错误结论；
+  - **忠实度只在 `mode=full` 的报告里存在**，纯检索评测显示「本次未评测」而不是 0。
+- **报告目录**：默认读项目内 `docs/rag_eval_reports`，容器部署可用 `EVAL_REPORT_DIR` 覆盖；目录缺失时接口返回空列表并在页面提示，不报错。
 
 ## 第三章 安装运行指南
 
