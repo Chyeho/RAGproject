@@ -99,7 +99,12 @@
                     <div
                       v-for="(cit, idx) in msg.citations"
                       :key="idx"
-                      class="citation-item"
+                      class="citation-item is-clickable"
+                      role="button"
+                      tabindex="0"
+                      title="点击定位到原文并高亮该片段"
+                      @click="openCitation(cit)"
+                      @keydown.enter.prevent="openCitation(cit)"
                     >
                       <div class="citation-doc">
                         <el-icon :size="13"><DocumentCopy /></el-icon>
@@ -108,6 +113,9 @@
                         <span v-if="cit.pageStart" class="citation-page">P{{ pageLabel(cit) }}</span>
                       </div>
                       <p class="citation-snippet">{{ cit.snippet }}</p>
+                      <span class="citation-locate">
+                        定位原文<el-icon :size="11"><ArrowRight /></el-icon>
+                      </span>
                     </div>
                     <div v-if="!msg.citations || msg.citations.length === 0" class="citation-item">
                       <p class="citation-snippet">本次回答未命中知识库资料</p>
@@ -170,11 +178,44 @@
         </div>
       </div>
     </section>
+
+    <!-- 引用定位原文：抽屉展示文档正文，命中片段高亮并自动滚动到该处 -->
+    <el-drawer v-model="previewVisible" title="引用原文" direction="rtl" size="720px">
+      <div v-loading="previewLoading" class="citation-preview">
+        <div class="citation-preview-meta">
+          <el-icon :size="14"><Document /></el-icon>
+          <span class="preview-name">{{ previewDoc.name }}</span>
+          <span v-if="previewSection" class="preview-sec">{{ previewSection }}</span>
+        </div>
+
+        <el-alert
+          v-if="previewDoc.previewNotice"
+          :title="previewDoc.previewNotice"
+          type="info"
+          :closable="false"
+          show-icon
+          class="preview-alert"
+        />
+        <el-alert
+          v-if="previewMissed"
+          title="未能在预览文本中定位到该片段（可能是扫描件，或片段超出预览范围）"
+          type="warning"
+          :closable="false"
+          show-icon
+          class="preview-alert"
+        />
+
+        <pre v-if="previewDoc.content" class="preview-text"><span>{{ previewBefore }}</span><mark v-if="previewHit" ref="markRef" class="preview-mark">{{ previewHit }}</mark><span>{{ previewAfter }}</span></pre>
+        <p v-else-if="!previewLoading && !previewDoc.previewNotice" class="preview-empty">
+          暂无可预览的文本内容，请下载后查看
+        </p>
+      </div>
+    </el-drawer>
   </div>
 </template>
 
 <script setup>
-import { ref, reactive, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
+import { ref, reactive, computed, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   Plus,
@@ -187,6 +228,7 @@ import {
   Promotion,
   Fold,
   Expand,
+  ArrowRight,
 } from '@element-plus/icons-vue'
 import {
   listConversations,
@@ -197,6 +239,7 @@ import {
   sendMessageStream,
 } from '../../api/chat'
 import { nowDateTime } from '../../utils/format'
+import { previewDocument } from '../../api/documents'
 
 // ---------------- 数据 ----------------
 // 输入草稿暂存：切换页面（组件卸载）或刷新后仍能恢复，避免手误点走导致内容丢失
@@ -216,6 +259,59 @@ const expandedCitations = reactive(new Set())
 const sidebarCollapsed = ref(localStorage.getItem(SIDEBAR_KEY) === '1')
 
 const messagesRef = ref(null)
+
+// ---------------- 引用定位原文 ----------------
+const previewVisible = ref(false)
+const previewLoading = ref(false)
+const previewDoc = ref({})
+const previewSection = ref('')
+const markRef = ref(null)
+
+/** 高亮区间（后端返回的下标已按返回正文平移，可直接切片） */
+const previewSpot = computed(() => {
+  const spot = previewDoc.value.highlight
+  return spot && spot.matched ? spot : null
+})
+const previewBefore = computed(() => {
+  const text = previewDoc.value.content || ''
+  return previewSpot.value ? text.slice(0, previewSpot.value.start) : text
+})
+const previewHit = computed(() => {
+  const text = previewDoc.value.content || ''
+  return previewSpot.value ? text.slice(previewSpot.value.start, previewSpot.value.end) : ''
+})
+const previewAfter = computed(() => {
+  const text = previewDoc.value.content || ''
+  return previewSpot.value ? text.slice(previewSpot.value.end) : ''
+})
+/** 有正文但没定位到（或后端压根没返回定位结果）时才提示，避免加载中闪一下 */
+const previewMissed = computed(() => {
+  const doc = previewDoc.value
+  return !previewLoading.value && Boolean(doc.content) && !previewSpot.value
+})
+
+async function openCitation(cit) {
+  if (!cit || !cit.documentId) return
+  previewVisible.value = true
+  previewLoading.value = true
+  previewSection.value = cit.sectionPath || ''
+  previewDoc.value = { name: cit.documentName, content: '', highlight: null, previewNotice: '' }
+  try {
+    previewDoc.value = await previewDocument(cit.documentId, { highlight: cit.snippet || '' })
+    await nextTick()
+    // 抽屉打开有动画，等一帧再滚动，否则容器高度还没定下来
+    markRef.value?.scrollIntoView?.({ block: 'center', behavior: 'auto' })
+  } catch (e) {
+    previewDoc.value = {
+      name: cit.documentName,
+      content: '',
+      highlight: null,
+      previewNotice: e.message || '预览加载失败，请稍后重试',
+    }
+  } finally {
+    previewLoading.value = false
+  }
+}
 
 // 草稿实时写入 sessionStorage（发送/清空/新建会话时自动移除）
 watch(draft, (val) => {
@@ -895,5 +991,100 @@ function scrollToBottom() {
 
 .btn-icon {
   margin-right: 4px;
+}
+
+/* ------- 引用定位原文 ------- */
+.citation-item.is-clickable {
+  position: relative;
+  cursor: pointer;
+  padding: 8px 10px;
+  margin: 0 -10px;
+  border-radius: 6px;
+  transition: background-color 0.15s;
+}
+
+.citation-item.is-clickable:hover {
+  background-color: var(--bg-hover, #f4f6fa);
+}
+
+.citation-item.is-clickable:focus-visible {
+  outline: 2px solid var(--brand-color);
+  outline-offset: 1px;
+}
+
+.citation-locate {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--brand-color);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.citation-item.is-clickable:hover .citation-locate,
+.citation-item.is-clickable:focus-visible .citation-locate {
+  opacity: 1;
+}
+
+.citation-preview {
+  min-height: 200px;
+}
+
+.citation-preview-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+  font-size: 13px;
+  color: var(--text-main);
+}
+
+.preview-name {
+  font-weight: 600;
+}
+
+.preview-sec {
+  font-size: 12px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preview-alert {
+  margin-bottom: 10px;
+}
+
+.preview-text {
+  margin: 0;
+  padding: 14px 16px;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.85;
+  color: var(--text-main);
+  background-color: var(--bg-page, #fafbfc);
+  border: 1px solid var(--border-light);
+  border-radius: 8px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: calc(100vh - 220px);
+  overflow-y: auto;
+}
+
+.preview-mark {
+  padding: 1px 2px;
+  background-color: #ffeaa7;
+  color: inherit;
+  border-radius: 3px;
+  box-shadow: 0 0 0 2px #ffeaa7;
+}
+
+.preview-empty {
+  padding: 40px 0;
+  text-align: center;
+  font-size: 13px;
+  color: var(--text-tertiary);
 }
 </style>

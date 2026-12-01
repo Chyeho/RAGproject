@@ -3,7 +3,7 @@ import hashlib
 import os
 import time
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Query, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from langchain_core.documents import Document as LCDocument
@@ -24,7 +24,7 @@ from app.service.rag.vector_store import VectorStoreService
 from app.utils.config_handler import qdrant_conf
 from app.utils.logger_handler import logger
 from app.utils.path_tool import get_abs_path
-from app.utils.preview_extractor import extract_preview_text
+from app.utils.preview_extractor import extract_preview_text, extract_preview_with_highlight
 
 router = APIRouter(prefix="/api/documents", tags=["documents"])
 
@@ -203,6 +203,7 @@ async def get_documents(
 @router.get("/{document_id}/preview")
 async def preview_document(
     document_id: int,
+    highlight: str | None = Query(None, max_length=500, description="要高亮的引用片段"),
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
@@ -210,16 +211,32 @@ async def preview_document(
 
     pdf/docx/xlsx 必须先解析再取文本，直接按 UTF-8 读文件会得到二进制乱码。
     解析不出内容（扫描件、旧版 doc）时返回空正文 + 提示文案，由前端展示提示。
+
+    传入 `highlight`（引用片段）时额外返回定位结果：命中的话正文会以命中点为中心
+    取窗口（片段可能在文档后段），`highlight.start/end` 是**返回正文内**的下标，
+    前端据此高亮并滚动到该处。
     """
     doc = await session.get(Document, document_id)
     if not doc or not doc.file_path or not os.path.exists(doc.file_path):
         return err(4001, "文档不存在")
 
-    content, notice = await run_in_threadpool(extract_preview_text, doc.file_path)
+    if highlight:
+        content, notice, spot = await run_in_threadpool(
+            extract_preview_with_highlight, doc.file_path, highlight
+        )
+    else:
+        content, notice = await run_in_threadpool(extract_preview_text, doc.file_path)
+        spot = None
+
     if notice:
         logger.info(f"[文档]预览文档(id={document_id})提示：{notice}")
 
-    return ok({**doc_to_dict(doc), "content": content, "previewNotice": notice})
+    return ok({
+        **doc_to_dict(doc),
+        "content": content,
+        "previewNotice": notice,
+        "highlight": spot,
+    })
 
 
 @router.get("/{document_id}/download")

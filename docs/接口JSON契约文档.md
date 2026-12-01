@@ -76,7 +76,7 @@
 | 会话 | POST | `/api/chat/messages/stream` | 是 | 发送消息，SSE 流式返回回答 + 引用 |
 | 文档 | POST | `/api/documents/upload` | 是（`knowledge:write`） | 多文件上传（异步向量化） |
 | 文档 | GET | `/api/documents` | 是 | 分页 + 搜索 + 排序 |
-| 文档 | GET | `/api/documents/{id}/preview` | 是 | 纯文本预览（截断 10000 字符） |
+| 文档 | GET | `/api/documents/{id}/preview` | 是 | 纯文本预览（截断 10000 字符；可传 `highlight` 定位引用片段） |
 | 文档 | GET | `/api/documents/{id}/download` | 是 | 文件流下载 |
 | 文档 | DELETE | `/api/documents/{id}` | 是（`knowledge:write`） | 删除（向量/DB/物理文件三方同步） |
 | 统计 | GET | `/api/statistics/overview` | 是 | 总览统计 |
@@ -554,7 +554,10 @@
 
 ### 3.4 文档预览
 
-`GET /api/documents/{id}/preview`
+`GET /api/documents/{id}/preview?highlight=<引用片段>`
+
+- `highlight` 可选，最长 500 字符；传入时服务端会在正文中定位该片段（供前端高亮 + 滚动），
+  不传则 `highlight` 为 `null`，行为与改造前完全一致。
 
 响应 `data`：
 
@@ -568,13 +571,33 @@
   "vectorizeStatus": "success",
   "vectorizeMessage": "",
   "content": "员工手册\n第一章 总则……（预览用纯文本内容，超长截断）",
-  "previewNotice": ""
+  "previewNotice": "",
+  "highlight": {
+    "matched": true,
+    "start": 128,
+    "end": 316,
+    "mode": "normalized",
+    "windowOffset": 0,
+    "totalChars": 4321
+  }
 }
 ```
+
+`highlight` 字段含义：
+
+| 字段 | 说明 |
+|---|---|
+| `matched` | 是否在提取到的文本中定位到片段 |
+| `start` / `end` | 命中区间在 **返回的 `content` 内** 的下标（未命中为 `-1`），前端直接 `content.slice(start, end)` 即可高亮 |
+| `mode` | `exact` 原文精确匹配 / `normalized` 忽略空白差异 / `prefix` 片段被截断，按前缀定位 / `none` 未命中 |
+| `windowOffset` | `content` 相对全文的起始偏移；命中点在 10000 字符之后时，返回**以命中点为中心的窗口**，此时 `windowOffset > 0` |
+| `totalChars` | 全文（截至 20 万字符扫描上限）长度 |
 
 > 预览由服务端按文件格式解析正文：`txt/md` 按 UTF-8（乱码率高时回退 GB18030）直接读，`pdf/docx/xlsx` 分别用 PyMuPDF / python-docx / openpyxl 提取文本，统一截断到前 10000 字符。
 >
 > `previewNotice` 为空表示内容完整；非空时是给用户看的提示，此时 `content` 可能为空，例如：扫描件 PDF「未提取到文本内容（可能是扫描件/图片型 PDF），请下载后查看」、旧版 `.doc`「旧版 .doc 格式不支持在线预览，请下载后查看」、内容被截断「内容较长，仅展示前 10000 字符」。完整原文一律走下载接口。
+>
+> **定位失败不报错**：`highlight.matched=false` 时 `content` 仍是正常的开头预览，前端提示「未能在预览文本中定位到该片段」。检索片段可能带分块注入的合成前缀（`[文档 > 章节]`）、也可能被截断到 200 字符，服务端会剥离前缀并逐级降级匹配（精确 → 忽略空白 → 前缀），仍失败才判未命中。
 
 ### 3.5 文档下载
 

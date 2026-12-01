@@ -18,9 +18,11 @@ export async function queryDocuments(params) {
   return request.get('/documents', { params })
 }
 
-/** 文档预览 GET /api/documents/{id}/preview */
-export async function previewDocument(id) {
-  return request.get(`/documents/${id}/preview`)
+/** 文档预览 GET /api/documents/{id}/preview
+ *  传入 highlight（引用片段）时后端会定位并在返回里带 highlight.start/end
+ */
+export async function previewDocument(id, params) {
+  return request.get(`/documents/${id}/preview`, { params })
 }
 
 /** 文档下载 GET /api/documents/{id}/download（文件流，触发浏览器下载，保留原始文件名） */
