@@ -48,6 +48,21 @@
             <span>{{ item.label }}</span>
           </el-menu-item>
         </el-menu>
+
+        <!-- 系统设置固定在侧边栏左下角：只保留一个齿轮图标，hover 才显示名称 -->
+        <div class="sidebar-footer">
+          <el-tooltip content="系统设置" placement="right" :show-after="200">
+            <button
+              type="button"
+              class="settings-entry"
+              :class="{ 'is-active': activeMenu === '/settings' }"
+              aria-label="系统设置"
+              @click="goSettings"
+            >
+              <el-icon :size="20"><Setting /></el-icon>
+            </button>
+          </el-tooltip>
+        </div>
       </aside>
 
       <!-- ================= 右侧主内容容器 ================= -->
@@ -88,13 +103,12 @@ const userInfo = ref(getUser())
 // 侧边菜单当前激活项（跟随路由）
 const activeMenu = computed(() => route.path)
 
-// 菜单项：账号管理仅管理员可见
+// 菜单项：系统设置单独固定在侧边栏左下角（仅齿轮图标），账号管理仅管理员可见
 const menuItems = computed(() => {
   const items = [
     { path: '/chat', label: 'Bot问答', icon: ChatDotRound },
     { path: '/knowledge', label: '知识库', icon: FolderOpened },
     { path: '/statistics', label: '统计数据', icon: DataAnalysis },
-    { path: '/settings', label: '系统设置', icon: Setting },
   ]
   if (hasPermission('accountManage')) {
     // 链路追踪含提问原文与命中文档片段，仅管理员可见
@@ -111,6 +125,11 @@ const roleLabel = computed(() => {
   if (!user) return ''
   return user.role === 'admin' ? '管理员' : `L${user.level || 1}`
 })
+
+// 左下角齿轮：跳转系统设置
+function goSettings() {
+  router.push('/settings')
+}
 
 onMounted(async () => {
   try {
@@ -257,12 +276,52 @@ async function handleCommand(command) {
   width: var(--sidebar-width);
   background: var(--brand-gradient);
   flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
   overflow-y: auto;
 }
 
 .sidebar-menu {
   border-right: none;
   padding-top: 8px;
+  flex-shrink: 0;
+}
+
+/* 左下角系统设置：只显示一个齿轮，margin-top:auto 把它顶到侧边栏底部 */
+.sidebar-footer {
+  margin-top: auto;
+  flex-shrink: 0;
+  padding: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.settings-entry {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background-color: transparent;
+  color: #ffffff;
+  cursor: pointer;
+  transition: background-color 0.2s;
+}
+
+.settings-entry:hover {
+  background-color: rgba(255, 255, 255, 0.12);
+}
+
+.settings-entry:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.75);
+  outline-offset: 2px;
+}
+
+/* 当前就在系统设置页时，齿轮保持与其他菜单选中态一致的底色 */
+.settings-entry.is-active {
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0.12));
 }
 
 .sidebar-menu :deep(.el-menu-item) {
