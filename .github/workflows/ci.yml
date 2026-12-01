@@ -1,0 +1,70 @@
+name: CI
+
+# 每次推送/PR 都跑：后端 648 个单测 + 前端构建
+# 设计取舍：不连 MySQL/Qdrant（测试全 mock），不跑评测（耗时且需要模型 Key）
+on:
+  push:
+    branches: [main, front_dev]
+  pull_request:
+    branches: [main, front_dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 同一分支连续推送时取消上一轮，避免排队等待
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-test:
+    name: 后端单测（pytest）
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 uv（缓存依赖）
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.13"
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+
+      - name: 按锁文件安装依赖
+        # --frozen：严格按 uv.lock 安装，锁文件与 pyproject 不一致时直接失败
+        run: uv sync --frozen
+
+      - name: 运行单元测试
+        # 测试目录在仓库根，conftest 会把 backend/ 加入 sys.path
+        run: uv run --frozen python -m pytest ../tests -q -p no:cacheprovider
+
+  frontend-build:
+    name: 前端构建（vite build）
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: 构建
+        # vite build 会同时做模板编译与打包，语法/引用错误在这一步暴露
+        run: npm run build

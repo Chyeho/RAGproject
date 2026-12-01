@@ -30,6 +30,9 @@
 
 ```plaintext
 RAGproject_demo/
+├── .github/                             # GitHub Actions 工作流
+│   └── workflows/
+│       └── ci.yml                        # CI：推送/PR 自动跑后端 648 单测 + 前端构建
 ├── docker/                              # 部署配置（nginx / 环境变量 / 中间件）
 │   ├── env/
 │   │   ├── .env.dev                     # 开发环境变量
@@ -373,6 +376,22 @@ dense_topn=20       bm25_topn=20
 - **可观测**：trace 里有一根独立的「查询改写」span（`status` 为 `rewritten` / `same` / `failed` / `skipped`），改写结果记在 `rewritten_query` 字段，瀑布图上能直接看出这次问答多花了多少时间。
 
 > 实测：`那成都呢` → `成都的住宿标准是多少`，改写耗时约 0.6~0.9s，随后检索 0.9s、生成 3~4s；关闭改写（`enabled: false`）时行为与改造前完全一致。
+
+### 2.10 持续集成（CI）
+
+`.github/workflows/ci.yml` 在推送或 PR 到 `main` / `front_dev` 时自动运行两个并行 job：
+
+| Job | 命令 | 作用 |
+|---|---|---|
+| 后端单测（pytest） | `uv sync --frozen` → `uv run --frozen python -m pytest ../tests -q -p no:cacheprovider` | 按锁文件装依赖，跑全部 648 个用例 |
+| 前端构建（vite build） | `npm ci` → `npm run build` | 模板编译 + 打包，语法 / 引用错误在这一步暴露 |
+
+- **不连外部服务**：测试全 mock（MySQL / Qdrant / DashScope / LLM / Ollama），构建不依赖后端，因此 CI 无需配置 `.env.dev` 或任何 API Key（已实测移除 env 文件后 648 用例仍全绿）；
+- **版本对齐**：Python 3.13（`backend/.python-version`）、Node 22，与本地开发一致；`--frozen` / `npm ci` 严格按锁文件安装，锁文件与清单不一致会直接失败；
+- **不跑评测**：离线评测需真实模型 Key 且耗时，CI 只做「改坏没改坏」的回归；
+- **同分支连续推送**会取消上一轮构建（`concurrency`），也支持在 Actions 页手动触发（`workflow_dispatch`）。
+
+本地等价命令与分层运行方式见 [`tests/README.md`](tests/README.md)。
 
 ## 第三章 安装运行指南
 

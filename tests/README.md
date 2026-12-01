@@ -188,6 +188,24 @@ pytest ..\tests\ --lf                     # --last-failed
 pytest ..\tests\ --ff                     # --failed-first
 ```
 
+### 持续集成（CI）中的等价命令
+
+仓库的 `.github/workflows/ci.yml` 在推送 / PR 到 `main`、`front_dev` 时自动执行，两个 job 与本地命令一一对应：
+
+```bash
+# 后端（工作目录 backend/）
+uv sync --frozen
+uv run --frozen python -m pytest ../tests -q -p no:cacheprovider
+
+# 前端（工作目录 frontend/）
+npm ci
+npm run build
+```
+
+- `--frozen` / `npm ci` 表示严格按 `uv.lock` / `package-lock.json` 安装，锁文件与清单不一致直接失败，避免「本地能过、CI 挂」；
+- CI 环境**没有** `docker/env/.env.dev`（含真实 Key 的文件不入库），但 `parse_env_file()` 对缺失文件静默返回空、测试又全 mock 外部依赖，已实测移除该文件后 648 个用例仍全部通过，无需在 workflow 里注入 Key；
+- 两个 job 都不连 MySQL / Qdrant / DashScope，也不跑离线评测（需真实模型 Key 且耗时）；同分支连续推送会取消上一轮，可在 Actions 页手动触发。
+
 ## 已知警告说明
 
 运行全部测试时会出现 **1 条警告**（第三方库内部问题，**不影响测试结果**，无需处理）：
@@ -215,6 +233,8 @@ pytest ..\tests\ -q -W "ignore::DeprecationWarning"
 4. **清晰命名**：测试方法名精确描述被测行为和预期结果
 
 ## 当前测试统计
+
+> CI（`.github/workflows/ci.yml`）使用同一套命令在 Ubuntu runner 上做回归；本地已按 CI 命令在**移除 `.env.dev`** 的等价环境下复跑通过（648 passed，16.41s），详见上文「持续集成（CI）中的等价命令」。
 
 ### 标准环境：已启动 Qdrant 容器
 
