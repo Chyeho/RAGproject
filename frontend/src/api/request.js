@@ -1,14 +1,23 @@
 /**
  * axios 实例：对接后端真实接口
- * 统一处理：请求注入登录令牌、响应解包 {code, message, data}、401 登录失效跳转
+ * 统一处理：请求注入登录令牌、响应解包 {code, message, data}、401 登录失效跳转、
+ * 错误信息翻译成人话（避免把 "Request failed with status code 500" 抛给用户）
+ * 文案规则见 utils/httpError.js
  */
 import axios from 'axios'
 import { getToken, clearLoginState } from '../utils/auth'
+import { friendlyHttpMessage, friendlyNetworkMessage } from '../utils/httpError'
 
 const request = axios.create({
   baseURL: '/api',
   timeout: 30000,
 })
+
+/** 把 axios 错误翻译成可读文案 */
+function friendlyErrorMessage(error) {
+  if (!error.response) return friendlyNetworkMessage(error)
+  return friendlyHttpMessage(error.response.status, error.response.data)
+}
 
 // 请求拦截：注入登录令牌
 request.interceptors.request.use((config) => {
@@ -41,14 +50,18 @@ request.interceptors.response.use(
     if (res && res.code === 0) {
       return res.data
     }
-    const err = new Error(res && res.message ? res.message : '请求失败')
+    // 业务失败：后端 message 已是中文，直接透出；缺失时按 code 兜底
+    const err = new Error(
+      (res && res.message) || (res && res.code ? `操作失败（错误码 ${res.code}）` : '操作失败，请稍后重试')
+    )
     err.code = res && res.code
     return Promise.reject(err)
   },
   (error) => {
     const resData = error.response?.data
-    const err = new Error(resData?.message || error.message || '网络异常')
-    err.code = resData?.code ?? error.response?.status
+    const err = new Error(friendlyErrorMessage(error))
+    err.code = (resData && typeof resData === 'object' ? resData.code : undefined) ?? error.response?.status
+    err.raw = error // 保留原始错误，便于排查时打印完整信息
     // 登录失效（契约 code=3001）：清除本地登录态并跳转登录页
     if (err.code === 3001) {
       clearLoginState()

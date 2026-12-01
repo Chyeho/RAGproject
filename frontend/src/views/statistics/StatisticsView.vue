@@ -95,6 +95,7 @@
 import { ref, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import * as echarts from 'echarts'
 import { DataLine } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
 import {
   getOverview,
   getFileTypeDistribution,
@@ -136,13 +137,21 @@ const SUCCESS_BLUE = '#4A52DF'
 const FAILED_GRAY = '#E5E6EB'
 
 onMounted(async () => {
-  const [ov, fileDist, trend, vecStatus, caches] = await Promise.all([
-    getOverview(),
-    getFileTypeDistribution(),
-    getDailyTrend(30),
-    getVectorizationStatus(),
-    getCacheStats(),
-  ])
+  let data
+  try {
+    data = await Promise.all([
+      getOverview(),
+      getFileTypeDistribution(),
+      getDailyTrend(30),
+      getVectorizationStatus(),
+      getCacheStats(),
+    ])
+  } catch (e) {
+    // 五个接口一次并发，任一失败都提示一次即可，避免弹 5 个相同 toast
+    ElMessage({ type: 'error', message: e.message || '统计数据加载失败', showClose: true, duration: 6000 })
+    return
+  }
+  const [ov, fileDist, trend, vecStatus, caches] = data
   overview.value = ov
   cacheStats.value = caches
 
