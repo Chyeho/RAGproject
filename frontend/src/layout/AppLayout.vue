@@ -72,6 +72,7 @@ import {
   DataAnalysis,
   Setting,
   Management,
+  Timer,
 } from '@element-plus/icons-vue'
 import horizontalLogo from '../assets/images/宸甄 PrivRAG 企业私有知识库问答系统logo.png'
 import { getUser, setUser, clearLoginState, hasPermission } from '../utils/auth'
@@ -95,6 +96,8 @@ const menuItems = computed(() => {
     { path: '/settings', label: '系统设置', icon: Setting },
   ]
   if (hasPermission('accountManage')) {
+    // 链路追踪含提问原文与命中文档片段，仅管理员可见
+    items.push({ path: '/traces', label: '链路追踪', icon: Timer })
     items.push({ path: '/admin/users', label: '账号管理', icon: Management })
   }
   return items

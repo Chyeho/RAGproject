@@ -150,14 +150,17 @@ RAGproject_demo/
 │       ├── assets/
 │       │   ├── images/                  # Logo 等静态资源
 │       │   └── styles/                  # 全局样式（蓝紫渐变设计变量）
+│       ├── components/                  # 可复用组件
+│       │   └── trace/                   # 链路追踪组件（记录列表 / 阶段耗时瀑布）
 │       ├── layout/                      # 主框架布局（顶部导航 + 侧边菜单 + 内容区）
 │       ├── router/                      # 路由配置 + 登录守卫
-│       ├── utils/                       # 工具模块（登录态 / 格式化）
+│       ├── utils/                       # 工具模块（登录态 / 格式化 / HTTP 错误文案）
 │       └── views/                       # 页面视图
 │           ├── admin/                   # 账号管理页（仅管理员）
 │           ├── chat/                    # Bot 问答页（会话管理 + 引用溯源）
 │           ├── knowledge/               # 知识库页（文档表格 + 上传/预览/删除）
-│           ├── statistics/              # 统计数据页（ECharts 图表）
+│           ├── statistics/              # 统计数据页（ECharts 图表 + 缓存命中卡片）
+│           ├── traces/                  # 链路追踪页（阶段耗时瀑布，仅管理员）
 │           ├── settings/                # 系统设置页（账号信息 + 修改密码 + RAG 参数）
 │           └── LoginRegister.vue        # 登录页（不提供自助注册）
 ├── scripts/                             # 启动与工具脚本
@@ -312,6 +315,17 @@ dense_topn=20       bm25_topn=20
 **检索结果缓存**：`query → 命中片段`，命中即跳过 Qdrant + BM25 + 精排（约 0.8~1.5s）。它服务的是**答案缓存覆盖不到的场景**——有历史的多轮会话、或关闭答案缓存时；因此只缓存未截断的完整结果（`top_k` 命中后本地切分），检索不到的空结果不入缓存。失效点：文档上传、删除、向量化完成，以及检索参数热更新（`registry.rebuild()` 后清空），不会出现「改了参数还在用旧结果」。
 
 **防雪崩**：所有缓存条目的 TTL 都叠加 ±15% 随机抖动（`service/cache/jitter.py`），同一批写入的 key 不会在同一秒集体过期，回源压力被摊平到一个时间窗内；条目数由 `maxEntries` + LRU 硬约束，过期采用惰性删除（读到才删），不额外起后台清理线程。
+
+### 2.6 链路追踪（可观测性）
+
+每次问答都会落一条 trace（`backend/app/logs/traces/YYYYMMDD.jsonl`），记录路由决策、阶段耗时、ReAct 步骤与降级原因。侧边栏的「链路追踪」页把这些数据画成瀑布图，**仅管理员可见**（trace 含提问原文与命中文档片段）。
+
+- **阶段埋点**：路由判定 / 检索 / 生成 / 缓存命中，字段为 `name / start_ms / duration_ms / meta`；段与段之间允许出现空隙（例如提示词组装没有埋点），瀑布图上如实呈现，不做补齐；
+- **采集方式**：编排器入口 `bind_trace()` 绑定 contextvar，深层代码用 `with span("检索"):` 记录，无需层层透传对象；埋点异常只丢该段耗时，不影响问答；
+- **接口**：`GET /api/debug/traces`（列表，支持关键词与路由过滤、分页）、`GET /api/debug/trace/{id}`（详情，含 spans 与 steps）；
+- **配置**：`ENABLE_TRACE_API` 默认 `true`，`LOG_TRACE_LEVEL` 默认 `full`（`summary` 时不落盘 steps，但 **spans 始终落盘**）。
+
+> 实测一次 RAG 直调：总计 **1.41s** = 路由判定 6ms + 检索 688ms + 生成 702ms；命中答案缓存时 `route=cache_hit`，总计 **19ms**，瀑布上只有一根「缓存命中」条——这两个数字放在一起就是缓存价值的直接证据。
 
 ## 第三章 安装运行指南
 

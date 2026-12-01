@@ -41,6 +41,12 @@ const routes = [
         meta: { title: '系统设置' },
       },
       {
+        path: 'traces',
+        name: 'Traces',
+        component: () => import('../views/traces/TraceView.vue'),
+        meta: { title: '链路追踪', requiresPermission: 'accountManage' },
+      },
+      {
         path: 'admin/users',
         name: 'AccountManage',
         component: () => import('../views/admin/AccountManageView.vue'),
