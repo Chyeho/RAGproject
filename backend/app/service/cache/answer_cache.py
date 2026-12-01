@@ -16,6 +16,7 @@ import threading
 import time
 from collections import OrderedDict
 
+from app.service.cache.jitter import jittered_ttl
 from app.utils.config_handler import cache_conf
 from app.utils.logger_handler import logger
 
@@ -85,7 +86,8 @@ class AnswerCache:
         if not answer:
             return
         key = self._key(query)
-        expire_at = time.monotonic() + self.ttl
+        # TTL 带抖动：避免同一批问答在同一秒集体过期（见 jitter.py）
+        expire_at = time.monotonic() + jittered_ttl(self.ttl)
         with self._lock:
             self._store[key] = (expire_at, {"answer": answer, "citations": citations or []})
             self._store.move_to_end(key)

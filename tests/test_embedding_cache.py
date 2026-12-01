@@ -57,6 +57,8 @@ def test_ttl_expiry(clean_embed_cache):
     mod = importlib.import_module("app.service.cache.ttl_cache")
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(mod, "time", _FakeTime(now))
+        # 关掉 TTL 抖动，聚焦过期语义（抖动由 test_cache_jitter 覆盖）
+        mp.setattr(mod, "jittered_ttl", lambda ttl: float(ttl))
         cache = EmbeddingCache(ttl_seconds=10)
         cache.set("m1", "t", [1.0])
         assert cache.get("m1", "t") == [1.0]

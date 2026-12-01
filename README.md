@@ -24,7 +24,7 @@
 - **本地大模型服务**：Ollama（本地模式下运行聊天与嵌入模型，支持自动拉取）
 - **ORM**：SQLModel + SQLAlchemy（异步）
 - **AI问答服务框架**：LangChain
-- **测试框架**：pytest + anyio（575 个单元测试，详见 `tests/README.md`）
+- **测试框架**：pytest + anyio（581 个单元测试，详见 `tests/README.md`）
 
 ### 2.2 项目结构
 
@@ -96,7 +96,8 @@ RAGproject_demo/
 │   │   │   │   ├── answer_cache.py      # 答案缓存（按知识库版本失效）
 │   │   │   │   ├── ttl_cache.py         # 通用 TTL+LRU 缓存（统计接口）
 │   │   │   │   ├── embedding_cache.py   # 嵌入向量缓存（query 去重）
-│   │   │   │   └── retrieval_cache.py   # 检索结果缓存（跳过向量库+精排）
+│   │   │   │   ├── retrieval_cache.py   # 检索结果缓存（跳过向量库+精排）
+│   │   │   │   └── jitter.py            # TTL 抖动（防同一秒集体过期）
 │   │   │   ├── eval/                    # RAG 评测框架
 │   │   │   │   ├── runner.py            # 检索评测运行器（链路组合 / preset）
 │   │   │   │   ├── metrics.py           # HitRate / 召回率等指标
@@ -163,7 +164,7 @@ RAGproject_demo/
 │   ├── start-backend.ps1                # Windows 后端一键启动脚本
 │   ├── start-backend.sh                 # Linux 后端一键启动脚本
 │   └── export_tech_doc.py               # 技术文档导出 PDF（md → HTML → 浏览器打印 → 加页码）
-├── tests/                               # 单元测试（575 个，运行方式见 tests/README.md）
+├── tests/                               # 单元测试（581 个，运行方式见 tests/README.md）
 ├── docker-compose.yml                   # Docker Compose 编排文件
 ├── .dockerignore                        # Docker 构建忽略规则
 ├── .gitattributes
@@ -309,6 +310,8 @@ dense_topn=20       bm25_topn=20
 **嵌入向量缓存**：只缓存**单条查询向量**（`embed_query`），同一文本不再重复调用 DashScope——提问是高频重复动作，每次可省 100~300ms 往返与调用费用。文档批量嵌入不入缓存：同一文件有 md5 去重兜底，且一条文档上百个 chunk 全缓存会占用几十 MB 内存。key 含模型名，切换嵌入模型不会串味。
 
 **检索结果缓存**：`query → 命中片段`，命中即跳过 Qdrant + BM25 + 精排（约 0.8~1.5s）。它服务的是**答案缓存覆盖不到的场景**——有历史的多轮会话、或关闭答案缓存时；因此只缓存未截断的完整结果（`top_k` 命中后本地切分），检索不到的空结果不入缓存。失效点：文档上传、删除、向量化完成，以及检索参数热更新（`registry.rebuild()` 后清空），不会出现「改了参数还在用旧结果」。
+
+**防雪崩**：所有缓存条目的 TTL 都叠加 ±15% 随机抖动（`service/cache/jitter.py`），同一批写入的 key 不会在同一秒集体过期，回源压力被摊平到一个时间窗内；条目数由 `maxEntries` + LRU 硬约束，过期采用惰性删除（读到才删），不额外起后台清理线程。
 
 ## 第三章 安装运行指南
 

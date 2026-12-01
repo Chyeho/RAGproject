@@ -11,6 +11,8 @@ import threading
 import time
 from collections import OrderedDict
 
+from app.service.cache.jitter import jittered_ttl
+
 
 class TTLCache:
     '''线程安全的 TTL + LRU 缓存'''
@@ -41,7 +43,8 @@ class TTLCache:
             return value
 
     def set(self, key: str, value) -> None:
-        expire_at = time.monotonic() + self.ttl
+        # TTL 带抖动：同一批写入的 key 不会在同一秒集体过期（见 jitter.py）
+        expire_at = time.monotonic() + jittered_ttl(self.ttl)
         with self._lock:
             self._store[key] = (expire_at, value)
             self._store.move_to_end(key)

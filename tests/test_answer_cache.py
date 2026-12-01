@@ -55,6 +55,8 @@ def test_ttl_expiry(monkeypatch):
     import importlib
     mod = importlib.import_module("app.service.cache.answer_cache")
     monkeypatch.setattr(mod, "time", _FakeTime(now))
+    # 本用例只验证"过期"语义，把 TTL 抖动固定为 0（抖动本身由 test_cache_jitter 覆盖）
+    monkeypatch.setattr(mod, "jittered_ttl", lambda ttl: float(ttl))
     cache = _cache(ttl=10)
 
     cache.put("q", "答案")
