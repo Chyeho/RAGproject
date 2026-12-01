@@ -384,8 +384,10 @@ async def send_message_stream(
                             stream_session, conv_id, answer, citations
                         )
                         saved = True
-                        # 回填缓存：仅在首轮、且答案非空（错误信息不缓存）
-                        if use_cache and answer:
+                        # 回填缓存：仅在首轮、答案非空且不是拒答
+                        # （拒答不缓存：调整阈值或补传文档后应立即生效）
+                        abstained = bool(event.get("trace", {}).get("abstain"))
+                        if use_cache and answer and not abstained:
                             answer_cache.put(req.content, answer, citations)
                         yield _sse({"type": "done", "message": msg_to_dict(saved_msg)})
                         logger.info(

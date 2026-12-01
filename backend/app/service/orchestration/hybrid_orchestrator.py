@@ -16,6 +16,7 @@ from app.service.observability.trace import (
     record_span,
 )
 from app.service.rag import registry
+from app.service.rag.rag_service import ABSTAIN_ANSWER
 from app.service.routing.business_intent import is_non_business
 from app.service.routing.rule_router import DIRECT, RuleRouter, get_rule_router
 from app.utils.config_handler import hybrid_conf, rag_conf
@@ -234,6 +235,21 @@ class HybridOrchestrator:
             yield {"type": "status", "stage": "retrieving"}
             # 检索链路是同步的（Qdrant / BM25 / 精排），必须丢线程池，否则阻塞事件循环
             docs = await asyncio.to_thread(rag.retrieve, query)
+
+            # 证据不足：不调用模型，直接推固定话术（多轮追问会跳过该判定）
+            has_history = bool(get_chat_history(_resolve_session_id(session_id)).messages)
+            if rag.evaluate_abstain(docs, has_history=has_history):
+                yield {"type": "documents", "documents": []}
+                yield {"type": "token", "t": ABSTAIN_ANSWER}
+                _write_history(session_id, query, ABSTAIN_ANSWER)
+                yield {
+                    "type": "done",
+                    "answer": ABSTAIN_ANSWER,
+                    "documents": [],
+                    "trace": self.recorder.finish(trace, "abstain"),
+                }
+                return
+
             yield {"type": "documents", "documents": docs}
 
         parts: list[str] = []

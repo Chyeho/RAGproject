@@ -59,6 +59,9 @@ class Trace:
     steps: list[dict] = field(default_factory=list)
     spans: list[dict] = field(default_factory=list)
     tool_calls: int = 0
+    abstain: bool = False
+    abstain_reason: str | None = None
+    abstain_score: float | None = None
     fallback: bool = False
     fallback_reason: str | None = None
     answer_source: str = "rag_direct"
@@ -134,6 +137,9 @@ class Trace:
             "matched_rules": self.matched_rules,
             "route_score": self.route_score,
             "tool_calls": self.tool_calls,
+            "abstain": self.abstain,
+            "abstain_reason": self.abstain_reason,
+            "abstain_score": self.abstain_score,
             "fallback": self.fallback,
             "fallback_reason": self.fallback_reason,
             "answer_source": self.answer_source,

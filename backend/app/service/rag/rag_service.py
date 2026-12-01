@@ -9,13 +9,26 @@ from app.service.cache import retrieval_cache, retrieval_cache_enabled
 from app.utils.prompt_loader import load_rag_prompt
 from app.modelFactory.factory import chat_model
 from app.service.history.history_store import get_chat_history
-from app.service.observability import record_span, span
-from app.utils.config_handler import rag_conf
+from app.service.observability import current_trace, record_span, span
+from app.utils.config_handler import rag_conf, retrieval_conf
 
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.documents import Document
 from langchain_core.messages import HumanMessage, AIMessage
+
+
+#: 证据不足时的固定回答（不调用模型，避免编造）
+ABSTAIN_ANSWER = (
+    "知识库中未找到与该问题相关的资料，无法给出有依据的回答。"
+    "建议换一种说法再问一次，或确认相关制度文档是否已经上传到知识库。"
+)
+
+
+def _abstain_setting() -> tuple[bool, float]:
+    '''读取拒答开关与阈值（retrieval_config.yml 的 rerank 段，支持热更新）'''
+    conf = retrieval_conf.get("rerank", {}) or {}
+    return bool(conf.get("abstain_enabled", False)), float(conf.get("abstain_min_score", 0.0) or 0.0)
 
 
 def format_document(docs: list[Document]) -> str:
@@ -80,6 +93,51 @@ class RagSummarizeService(object):
 
         record_span("检索", started, meta={"cache_hit": cache_hit, "docs": len(docs)})
         return docs
+
+    def evaluate_abstain(self, docs: list[Document], has_history: bool = False) -> dict | None:
+        '''判断证据是否足够：返回 None 表示放行，否则返回判定详情
+
+        三条放行规则（宁可漏拒，不可误拒）：
+        1. 开关关闭或阈值为 0；
+        2. **有对话历史**——「那成都呢」这类追问本身检索不到东西，要靠上文回答，
+           硬拦会把正常追问判成拒答；
+        3. **分数来源不是精排**——精排降级/关闭时拿到的是 RRF 分数（约 0.01~0.03），
+           与阈值不在一个量级，直接比会全量误拒。
+        '''
+        enabled, threshold = _abstain_setting()
+        if not enabled or threshold <= 0:
+            return None
+
+        started = time.monotonic()
+        decision: dict | None = None
+        score: float | None = None
+
+        if has_history:
+            action, reason = "skip", "has_history"
+        elif not docs:
+            action, reason, score = "abstain", "no_docs", 0.0
+            decision = {"reason": reason, "score": score, "threshold": threshold}
+        else:
+            top = max(docs, key=lambda d: float(d.metadata.get("rerank_score", 0.0) or 0.0))
+            score = float(top.metadata.get("rerank_score", 0.0) or 0.0)
+            source = str(top.metadata.get("score_source") or "")
+            if source != "rerank":
+                action, reason = "skip", f"score_source={source or 'unknown'}"
+            elif score < threshold:
+                action, reason = "abstain", "below_threshold"
+                decision = {"reason": reason, "score": score, "threshold": threshold}
+            else:
+                action, reason = "pass", "ok"
+
+        record_span("拒答判定", started,
+                    meta={"action": action, "score": score, "threshold": threshold})
+        if decision:
+            trace = current_trace()
+            if trace is not None:
+                trace.abstain = True
+                trace.abstain_reason = decision["reason"]
+                trace.abstain_score = decision["score"]
+        return decision
 
     def _generate(self, query: str, docs: list[Document], history_messages: list) -> str:
         '''基于已检索文档与历史生成回答（检索与生成分离）'''
@@ -159,8 +217,12 @@ class RagSummarizeService(object):
         # 检索（单独执行，结果同时用于生成上下文与引用拼装）
         docs = self.retrieve(query)
 
-        # 执行生成链
-        response = self._generate(query, docs, history_messages)
+        # 证据不足：直接回固定话术，不调用模型（省一次调用，也避免无依据编造）
+        if self.evaluate_abstain(docs, has_history=bool(history_messages)):
+            response = ABSTAIN_ANSWER
+            docs = []
+        else:
+            response = self._generate(query, docs, history_messages)
 
         # 将本次对话追加到历史记录（工具调用可显式关闭）
         if write_history:

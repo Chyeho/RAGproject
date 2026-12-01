@@ -24,7 +24,7 @@
 - **本地大模型服务**：Ollama（本地模式下运行聊天与嵌入模型，支持自动拉取）
 - **ORM**：SQLModel + SQLAlchemy（异步）
 - **AI问答服务框架**：LangChain
-- **测试框架**：pytest + anyio（591 个单元测试，详见 `tests/README.md`）
+- **测试框架**：pytest + anyio（603 个单元测试，详见 `tests/README.md`）
 
 ### 2.2 项目结构
 
@@ -166,8 +166,10 @@ RAGproject_demo/
 ├── scripts/                             # 启动与工具脚本
 │   ├── start-backend.ps1                # Windows 后端一键启动脚本
 │   ├── start-backend.sh                 # Linux 后端一键启动脚本
-│   └── export_tech_doc.py               # 技术文档导出 PDF（md → HTML → 浏览器打印 → 加页码）
-├── tests/                               # 单元测试（591 个，运行方式见 tests/README.md）
+│   ├── export_tech_doc.py               # 技术文档导出 PDF（md → HTML → 浏览器打印 → 加页码）
+│   ├── calibrate_abstain.py             # 拒答阈值标定（正/负样本扫描，输出推荐值）
+│   └── abstain_samples.json             # 标定样本（29 正 / 25 负）
+├── tests/                               # 单元测试（603 个，运行方式见 tests/README.md）
 ├── docker-compose.yml                   # Docker Compose 编排文件
 ├── .dockerignore                        # Docker 构建忽略规则
 ├── .gitattributes
@@ -233,6 +235,7 @@ dense_topn=20       bm25_topn=20
 | RRF 融合 | `hybrid.rrf_k=60` / `hybrid.topn=20` | 两路排名融合去重，作为精排候选 |
 | 精排 | `rerank.remote_model=gte-rerank-v2` / `rerank.top_k=5` | 精排不可用时自动降级，链路不中断 |
 | 查询优化 | `query_optimize.mode=off` | multi_query / HyDE 已实现，实测无净收益故默认关闭 |
+| 证据不足拒答 | `rerank.abstain_min_score=0.18` | top1 精排分数低于阈值时**不调用模型**，直接回固定话术；有对话历史时跳过判定 |
 
 **四组合链路语义**（可在设置页或 `retrieval_config.yml` 切换）：
 

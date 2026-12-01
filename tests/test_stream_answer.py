@@ -48,6 +48,14 @@ class FakeRagService:
         for piece in self.pieces:
             yield piece
 
+    # 拒答判定：默认放行（需要拒答行为时由用例覆盖）
+    def evaluate_abstain(self, docs, has_history=False):
+        return None
+
+    # 拒答判定：默认放行（需要拒答行为时由用例覆盖）
+    def evaluate_abstain(self, docs, has_history=False):
+        return None
+
     # 非流式接口仍保留，防止其它分支误用时报 AttributeError
     def summarize(self, query, docs, session_id=None, write_history=False):
         return "非业务直达答案"
@@ -141,3 +149,32 @@ async def test_react_failure_falls_back_to_direct_stream(tmp_path):
     assert types[-1] == "done"
     assert events[-1]["answer"] == "直调答案"
     assert events[-1]["trace"]["fallback"] is True
+
+
+@pytest.mark.anyio
+async def test_abstain_short_circuits_generation(tmp_path, monkeypatch):
+    '''证据不足：推空引用 + 固定话术，且不调用生成链（省一次模型调用）'''
+    import app.service.orchestration.hybrid_orchestrator as orch_mod
+    from app.service.rag.rag_service import ABSTAIN_ANSWER
+
+    class _History:
+        messages = []
+        def add_messages(self, messages):
+            pass
+
+    monkeypatch.setattr(orch_mod, "get_chat_history", lambda sid: _History())
+    monkeypatch.setattr(orch_mod, "_write_history", lambda *a, **k: None)
+
+    orch, rag = _build(tmp_path, router=FakeRouter(DIRECT))
+    rag.evaluate_abstain = lambda docs, has_history=False: {
+        "reason": "below_threshold", "score": 0.05, "threshold": 0.2,
+    }
+
+    events = await _collect(orch, "公司的年终奖怎么算")
+    types = [e["type"] for e in events]
+
+    assert types == ["status", "documents", "token", "done"]
+    assert events[1]["documents"] == []
+    assert events[2]["t"] == ABSTAIN_ANSWER
+    assert events[-1]["answer"] == ABSTAIN_ANSWER
+    assert rag.astream_calls == [], "拒答路径不应调用生成链"
