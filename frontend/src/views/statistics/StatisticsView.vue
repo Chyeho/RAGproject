@@ -128,7 +128,10 @@ let barChart = null
 let ringChart = null
 
 // 项目蓝紫渐变配色（蓝色为主、低饱和，统一不花哨）
-const BLUE_PALETTE = ['#2B4FE0', '#4155DD', '#5A52D8', '#7450D2', '#8F64DE']
+// 文件类型分类配色：色相拉开（蓝/青/琥珀/红/紫/灰蓝），
+// 保证相邻扇区一眼能分开；首色仍是品牌蓝，整体不跳脱。
+// 原先是一组蓝紫色阶，5 个类型挤在同一色相里几乎看不出区别。
+const CATEGORY_PALETTE = ['#2B4FE0', '#12A594', '#F2A93B', '#E5484D', '#8E4EC6', '#4C6B8A']
 const SUCCESS_BLUE = '#4A52DF'
 const FAILED_GRAY = '#E5E6EB'
 
@@ -175,7 +178,7 @@ function initPie(list) {
       icon: 'circle',
       textStyle: { color: '#86909C', fontSize: 12 },
     },
-    color: BLUE_PALETTE,
+    color: CATEGORY_PALETTE,
     series: [
       {
         name: '文件类型占比',
