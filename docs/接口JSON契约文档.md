@@ -76,13 +76,16 @@
 | 会话 | POST | `/api/chat/messages/stream` | 是 | 发送消息，SSE 流式返回回答 + 引用 |
 | 文档 | POST | `/api/documents/upload` | 是（`knowledge:write`） | 多文件上传（异步向量化） |
 | 文档 | GET | `/api/documents` | 是 | 分页 + 搜索 + 排序 |
-| 文档 | GET | `/api/documents/{id}/preview` | 是 | 纯文本预览（截断 10000 字符） |
+| 文档 | GET | `/api/documents/{id}/preview` | 是 | 纯文本预览（截断 10000 字符；可传 `highlight` 定位引用片段） |
 | 文档 | GET | `/api/documents/{id}/download` | 是 | 文件流下载 |
 | 文档 | DELETE | `/api/documents/{id}` | 是（`knowledge:write`） | 删除（向量/DB/物理文件三方同步） |
 | 统计 | GET | `/api/statistics/overview` | 是 | 总览统计 |
 | 统计 | GET | `/api/statistics/file-type-distribution` | 是 | 文件类型占比 |
 | 统计 | GET | `/api/statistics/daily-trend` | 是 | 近 N 天入库趋势 |
 | 统计 | GET | `/api/statistics/vectorization-status` | 是 | 向量化成功/失败数 |
+| 统计 | GET | `/api/statistics/cache` | 是 | 缓存命中率与条目数（不走缓存） |
+| 评测 | GET | `/api/eval/reports` | 是（`account:manage`） | 评测报告列表（仅指标） |
+| 评测 | GET | `/api/eval/report/{id}` | 是（`account:manage`） | 单份报告详情（可只看未命中、分页） |
 | 设置 | GET | `/api/settings/rag-config` | 是 | 获取全部 RAG 参数 |
 | 设置 | PUT | `/api/settings/rag-config` | 是（`settings:rag`） | 保存并热更新（不重启生效） |
 | 账号 | GET | `/api/admin/users` | 是（`account:manage`） | 账号分页列表 |
@@ -362,7 +365,7 @@
 
 | 事件 | 载荷 | 说明 |
 |---|---|---|
-| `status` | `{"type":"status","stage":"retrieving"\|"react"}` | 阶段提示：直调在检索、复杂题在跑 ReAct |
+| `status` | `{"type":"status","stage":"retrieving"\|"react"\|"cache"}` | 阶段提示：直调在检索、复杂题在跑 ReAct、命中答案缓存 |
 | `citations` | `{"type":"citations","citations":[...]}` | 引用来源，**先于正文下发**，结构同消息对象的 `citations` |
 | `token` | `{"type":"token","t":"文本增量"}` | 正文增量，前端按序拼接 |
 | `done` | `{"type":"done","message":{...}}` | 结束；`message` 为落库后的完整 AI 消息对象（同 2.2） |
@@ -373,6 +376,10 @@
 错误（HTTP 层，非 SSE）：内容为空 `1001`；会话不存在或不属于当前用户 `5001`。
 
 > **断连处理**：浏览器中途断开时，后端会把已生成的部分写入数据库并追加「（生成被中断）」标记，避免会话出现「用户问了但没回答」的空洞。
+>
+> **证据不足拒答**：检索后若 top1 精排分数低于 `rerank.abstain_min_score`（默认 0.18），事件序列为 `status:retrieving` → `citations:[]` → 单个 `token`（固定话术）→ `done`，**不调用大模型**；`done` 返回的 trace 中 `answer_source="abstain"`、`abstain=true`。有对话历史的追问会跳过该判定，保证「那成都呢」这类问题仍可作答。
+>
+> **答案缓存**：首轮与多轮都参与缓存，但 **key 带上对话历史指纹**（历史内容一变即不命中），所以不会答非所问；历史为空时 key 与首轮完全一致。命中时事件序列为 `status:cache` → `citations` → 单个 `token`（整段答案）→ `done`，延迟从秒级降到毫秒级；上传或删除文档会使缓存整体失效。开关与 TTL 见 `backend/app/config/cache_config.yml`。
 >
 > **引用与正文同源**：`citations` 来自本次检索结果，不会为了拼引用二次检索。
 >
@@ -386,11 +393,35 @@
 
 行为：删除该会话全部消息记录，并清空对应的 RAG 历史文件，避免后续回答仍记忆已清空的上下文。
 
-### 2.9 调试 trace 查询（可选）
+### 2.9 链路追踪（可选，仅 admin）
+
+两个接口都要求登录且为 **管理员**（trace 含提问原文与命中文档片段，属运营数据）；
+`ENABLE_TRACE_API=false` 时统一返回 `4044`「调试 trace 接口未开启」。
+
+#### 2.9.1 trace 列表
+
+`GET /api/debug/traces?page=1&size=20&q=&route=`
+
+- `q`：按提问关键词模糊匹配；`route`：按路由精确过滤（`rag_direct` / `non_business` / `react` / `cache_hit`）。
+- 顺序为**新的在前**；默认读取当日与昨日的 JSONL，只返回轻量字段，不含 `spans` / `steps`。
+
+响应 `data`：
+
+```json
+{
+  "list": [
+    {"trace_id": "c9da7ad8...", "query": "公司的考勤制度是什么", "route": "rag_direct",
+     "route_reason": "", "answer_source": "rag_direct", "fallback": false,
+     "tool_calls": 0, "total_ms": 1406, "started_at": "2026-12-01T21:13:48.412"}
+  ],
+  "total": 7, "page": 1, "size": 20
+}
+```
+
+#### 2.9.2 trace 详情
 
 `GET /api/debug/trace/{trace_id}`
 
-- 仅当 `ENABLE_TRACE_API=true` 时开放；否则返回 `4044`「调试 trace 接口未开启」。
 - `traceId` 不存在或已过期返回 `4045`。
 
 响应 `data`：
@@ -404,11 +435,20 @@
   "matched_rules": ["compare"],
   "route_score": 2,
   "tool_calls": 3,
+  "rewritten_query": "成都的住宿标准是多少",
+  "abstain": false,
+  "abstain_reason": null,
+  "abstain_score": null,
   "fallback": false,
   "fallback_reason": null,
   "answer_source": "react",
   "total_ms": 18698,
   "started_at": "2026-10-28T16:21:51.123",
+  "spans": [
+    {"name": "路由判定", "start_ms": 0, "duration_ms": 6, "meta": {"route": "rag_direct", "score": 0}},
+    {"name": "检索", "start_ms": 7, "duration_ms": 688, "meta": {"cache_hit": false, "docs": 5}},
+    {"name": "生成", "start_ms": 704, "duration_ms": 702, "meta": {"mode": "stream", "chars": 19}}
+  ],
   "steps": [
     {
       "step": 1,
@@ -423,6 +463,10 @@
 ```
 
 > `LOG_TRACE_LEVEL=summary` 时落盘不含 `steps`，接口仍返回内存缓存中的完整 trace（进程内最近 200 条）；`off` 时不缓存也不落盘。
+>
+> **`spans` 与日志级别无关，始终落盘**——它是一次问答的阶段耗时（路由判定 / 检索 / 生成 / 缓存命中），用于前端瀑布图。`start_ms` 是相对本次请求开始的偏移，`duration_ms` 是该阶段耗时；某段时间没有任何 span 覆盖（例如提示词组装），瀑布图上会呈现为空隙，这是真实数据，不做补齐。
+>
+> 命中答案缓存时 `route="cache_hit"`、`answer_source="answer_cache"`，只有一个 `缓存命中` span，总耗时通常小于 20ms。
 
 ---
 
@@ -511,7 +555,10 @@
 
 ### 3.4 文档预览
 
-`GET /api/documents/{id}/preview`
+`GET /api/documents/{id}/preview?highlight=<引用片段>`
+
+- `highlight` 可选，最长 500 字符；传入时服务端会在正文中定位该片段（供前端高亮 + 滚动），
+  不传则 `highlight` 为 `null`，行为与改造前完全一致。
 
 响应 `data`：
 
@@ -525,13 +572,33 @@
   "vectorizeStatus": "success",
   "vectorizeMessage": "",
   "content": "员工手册\n第一章 总则……（预览用纯文本内容，超长截断）",
-  "previewNotice": ""
+  "previewNotice": "",
+  "highlight": {
+    "matched": true,
+    "start": 128,
+    "end": 316,
+    "mode": "normalized",
+    "windowOffset": 0,
+    "totalChars": 4321
+  }
 }
 ```
+
+`highlight` 字段含义：
+
+| 字段 | 说明 |
+|---|---|
+| `matched` | 是否在提取到的文本中定位到片段 |
+| `start` / `end` | 命中区间在 **返回的 `content` 内** 的下标（未命中为 `-1`），前端直接 `content.slice(start, end)` 即可高亮 |
+| `mode` | `exact` 原文精确匹配 / `normalized` 忽略空白差异 / `prefix` 片段被截断，按前缀定位 / `none` 未命中 |
+| `windowOffset` | `content` 相对全文的起始偏移；命中点在 10000 字符之后时，返回**以命中点为中心的窗口**，此时 `windowOffset > 0` |
+| `totalChars` | 全文（截至 20 万字符扫描上限）长度 |
 
 > 预览由服务端按文件格式解析正文：`txt/md` 按 UTF-8（乱码率高时回退 GB18030）直接读，`pdf/docx/xlsx` 分别用 PyMuPDF / python-docx / openpyxl 提取文本，统一截断到前 10000 字符。
 >
 > `previewNotice` 为空表示内容完整；非空时是给用户看的提示，此时 `content` 可能为空，例如：扫描件 PDF「未提取到文本内容（可能是扫描件/图片型 PDF），请下载后查看」、旧版 `.doc`「旧版 .doc 格式不支持在线预览，请下载后查看」、内容被截断「内容较长，仅展示前 10000 字符」。完整原文一律走下载接口。
+>
+> **定位失败不报错**：`highlight.matched=false` 时 `content` 仍是正常的开头预览，前端提示「未能在预览文本中定位到该片段」。检索片段可能带分块注入的合成前缀（`[文档 > 章节]`）、也可能被截断到 200 字符，服务端会剥离前缀并逐级降级匹配（精确 → 忽略空白 → 前缀），仍失败才判未命中。
 
 ### 3.5 文档下载
 
@@ -550,6 +617,8 @@
 ---
 
 ## 4. 统计模块（/api/statistics）
+
+> **短 TTL 缓存**：本模块四个接口都是聚合查询，结果默认缓存 **60 秒**（`cache_config.yml` 的 `ENABLE_STATS_CACHE` / `STATS_CACHE_TTL_SECONDS`）。文档上传、删除、向量化状态变化时会主动清空缓存，因此不会出现「刚上传却看不到」的情况。响应结构与未缓存时完全一致。
 
 ### 4.1 总览统计
 
@@ -626,9 +695,38 @@
 
 环形图按此渲染。
 
-### 4.5 空状态约定
+### 4.5 缓存运行指标
 
-当 `totalDocuments === 0` 时，前端图表区域整体展示「暂无文档统计数据，请前往知识库上传文档」，不渲染图表。后端仍返回上述结构（各值均为 0）。
+`GET /api/statistics/cache`
+
+> 本接口**不走**统计缓存：它是缓存状态的观测入口，若自身被缓存就成了「查缓存状态还得等缓存过期」。
+
+响应 `data`：
+
+```json
+{
+  "list": [
+    {"key": "answer", "name": "答案缓存", "enabled": true, "entries": 0, "hits": 0,
+     "misses": 0, "hitRate": 0.0, "ttlSeconds": 1800, "maxEntries": 500, "kbVersion": 1},
+    {"key": "retrieval", "name": "检索结果缓存", "enabled": true, "entries": 0, "hits": 0,
+     "misses": 0, "hitRate": 0.0, "ttlSeconds": 600, "maxEntries": 200},
+    {"key": "embedding", "name": "嵌入向量缓存", "enabled": true, "entries": 0, "hits": 0,
+     "misses": 0, "hitRate": 0.0, "ttlSeconds": 86400, "maxEntries": 500},
+    {"key": "stats", "name": "统计接口缓存", "enabled": true, "entries": 4, "hits": 3,
+     "misses": 4, "hitRate": 0.4286, "ttlSeconds": 60, "maxEntries": 32}
+  ],
+  "overall": {"hits": 3, "misses": 4, "hitRate": 0.4286, "entries": 4}
+}
+```
+
+- `hitRate` 为 0~1 的小数，前端按百分比展示；
+- `enabled` 对应 `cache_config.yml` 中各自的开关；
+- 只有 `answer` 带 `kbVersion`（其余缓存失效靠清空，不靠版本号）；
+- **命中率是进程内累计值，服务重启后归零**，不落库、不跨实例汇总。
+
+### 4.6 空状态约定
+
+当 `totalDocuments === 0` 时，前端**图表区域**整体展示「暂无文档统计数据，请前往知识库上传文档」，不渲染图表；后端仍返回上述结构（各值均为 0）。底部的「缓存命中情况」卡片与文档数量无关，始终展示。
 
 ---
 
@@ -853,6 +951,47 @@
 | 非管理员调用 | 3002（HTTP 403） |
 
 ---
+
+## 6.5 评测中心（/api/eval，只读，仅 admin）
+
+评测报告由离线脚本产出并归档在 `docs/rag_eval_reports/`，接口只负责陈列，**不支持在线触发评测**。
+
+### 6.5.1 报告列表
+
+`GET /api/eval/reports`
+
+响应 `data`：
+
+```json
+{
+  "list": [
+    {"id": "2026-10-26/20261026_183124_P4/20261026_183124_P4",
+     "tag": "P4", "preset": "hybrid", "mode": "retrieval",
+     "finished_at": "2026-10-26T18:31:24", "num_questions": 260,
+     "hitRateDoc": 0.8115, "hitRatePassage": 0.7846, "recallContent": 0.7881,
+     "mrrDoc": 0.9, "faithfulness": null, "relevancy": null, "datasetMd5": "..."}
+  ],
+  "root": "<报告目录绝对路径>"
+}
+```
+
+- 只返回指标摘要，不含 `details`（单份可达数 MB）；
+- `mode=retrieval` 的报告**没有** `faithfulness` / `relevancy`（未跑生成判分），页面显示「本次未评测」；
+- 非标准结构的报告（如 A/B 分组实验 `{meta, groups}`）会被跳过，不影响列表。
+
+### 6.5.2 报告详情
+
+`GET /api/eval/report/{report_id}?missed_only=false&limit=100&offset=0`
+
+- `report_id` 为列表返回的 `id`（相对路径去掉 `.json`）；
+- `missed_only=true` 只返回文档级未命中的题；`limit` 上限 500；
+- 路径解析后必须仍在报告根目录内，越界返回 `4003`；报告不存在返回 `4045`。
+
+响应 `data`：`meta` / `retrieval` / `retrieval_by_type` / `retrieval_by_source_file` / `generation` / `details`（分页后）/ `detailsTotal`。
+
+`details` 单题字段：`qid`、`question`、`ground_truth_answer`、`question_type`、`source_file`、`doc_hit`、`passage_hit`、`best_overlap`、`retrieved[]`、`answer`、`faithfulness`、`answer_relevancy`。
+
+> 报告目录可用环境变量 `EVAL_REPORT_DIR` 覆盖（容器部署时挂载用）；目录不存在时列表返回空数组并带 `message`，前端据此提示，不报错。
 
 ## 7. 数据库表 ↔ 接口字段映射（后端实现参考）
 

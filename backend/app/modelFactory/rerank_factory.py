@@ -47,15 +47,21 @@ class BaseReranker(ABC):
         if not documents:
             return []
         try:
-            return self.rank(query, documents)
+            ranked = self.rank(query, documents)
+            for doc, _score in ranked:
+                # 标记分数来源：只有 rerank 尺度的分数才可用于拒答阈值判定
+                doc.metadata = {**(doc.metadata or {}), "score_source": "rerank"}
+            return ranked
         except Exception as e:
             logger.warning(
                 f"[重排]精排失败，降级返回 RRF 序前 {self.top_k} 条，错误：{e}", exc_info=True
             )
-            return [
-                (doc, float(doc.metadata.get("rrf_score", 0.0)))
-                for doc in documents[: self.top_k]
-            ]
+            fallback = []
+            for doc in documents[: self.top_k]:
+                # 降级后用 RRF 分数：数值量级与 rerank 完全不同（约 0.01~0.03）
+                doc.metadata = {**(doc.metadata or {}), "score_source": "rrf"}
+                fallback.append((doc, float(doc.metadata.get("rrf_score", 0.0))))
+            return fallback
 
 
 class RemoteReranker(BaseReranker):

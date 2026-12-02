@@ -23,3 +23,8 @@ export async function getDailyTrend(days = 30) {
 export async function getVectorizationStatus() {
   return request.get('/statistics/vectorization-status')
 }
+
+/** 缓存运行指标（命中率/条目数） GET /api/statistics/cache */
+export async function getCacheStats() {
+  return request.get('/statistics/cache')
+}

@@ -1,0 +1,27 @@
+# ============================================================
+# 缓存配置
+# ============================================================
+# 答案缓存：相同问题（且会话无历史）直接返回缓存结果，跳过检索 + 生成
+# 失效策略：知识库变更（上传 / 删除文档）时版本号 +1，旧 key 自然不再命中
+# 存储：进程内 TTL + LRU（重启即清空；多实例部署需换成 Redis）
+ENABLE_ANSWER_CACHE: true
+ANSWER_CACHE_TTL_SECONDS: 1800      # 缓存有效期（秒），默认 30 分钟
+ANSWER_CACHE_MAX_ENTRIES: 500       # 最多缓存条数，超出后淘汰最久未使用
+
+# 统计接口缓存：overview / file-type-distribution / daily-trend / vectorization-status
+# 聚合查询结果，TTL 内重复访问直接复用；文档增删与向量化状态变化时会主动清空
+ENABLE_STATS_CACHE: true
+STATS_CACHE_TTL_SECONDS: 60         # 统计结果有效期（秒）
+
+# 嵌入向量缓存：同一文本的 query 向量复用，避免重复调用 DashScope 嵌入接口
+# 只缓存单条查询向量（文档批量嵌入有 md5 去重兜底，且体量大不宜缓存）
+ENABLE_EMBED_CACHE: true
+EMBED_CACHE_TTL_SECONDS: 86400      # 向量有效期（秒），默认 24 小时
+EMBED_CACHE_MAX_ENTRIES: 500        # 最多缓存条数（1024 维约 32KB/条，500 条约 16MB）
+
+# 检索结果缓存：query → 命中片段，跳过 Qdrant + BM25 + 精排
+# 服务的是答案缓存覆盖不到的场景（有历史的多轮会话、或关闭答案缓存时）
+# 失效：文档上传/删除/向量化完成、检索参数热更新
+ENABLE_RETRIEVAL_CACHE: true
+RETRIEVAL_CACHE_TTL_SECONDS: 600    # 有效期（秒），默认 10 分钟
+RETRIEVAL_CACHE_MAX_ENTRIES: 200    # 最多缓存条数（每条约 5 段文本）

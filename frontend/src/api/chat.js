@@ -4,6 +4,7 @@
  */
 import request from './request'
 import { getToken } from '../utils/auth'
+import { friendlyHttpMessage, friendlyNetworkMessage } from '../utils/httpError'
 
 /** 获取会话列表 GET /api/chat/conversations */
 export async function listConversations() {
@@ -44,30 +45,36 @@ export async function clearMessages(conversationId) {
  */
 export async function sendMessageStream({ conversationId, content, onEvent, signal }) {
   const token = getToken()
-  const resp = await fetch('/api/chat/messages/stream', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-    body: JSON.stringify({ conversationId, content }),
-    signal,
-  })
+  let resp
+  try {
+    resp = await fetch('/api/chat/messages/stream', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ conversationId, content }),
+      signal,
+    })
+  } catch (e) {
+    // fetch 仅在网络层失败时抛异常：后端未启动 / 断网 / 请求被取消
+    throw new Error(friendlyNetworkMessage(e))
+  }
 
   // 后端在参数校验失败时返回普通 JSON（非流），这里统一处理
   const contentType = resp.headers.get('content-type') || ''
   if (!contentType.includes('text/event-stream')) {
-    let message = `请求失败（HTTP ${resp.status}）`
+    let body = null
     try {
-      const body = await resp.json()
-      message = body.message || message
-      if (body.code === 3001) {
-        window.location.href = '/login'
-      }
+      body = await resp.json()
     } catch (e) {
-      // 忽略解析失败，用默认提示
+      // 响应体不是 JSON（例如后端未启动时代理返回的空 500），交给文案工具兜底
+      body = null
     }
-    throw new Error(message)
+    if (body && body.code === 3001) {
+      window.location.href = '/login'
+    }
+    throw new Error(friendlyHttpMessage(resp.status, body))
   }
 
   const reader = resp.body.getReader()

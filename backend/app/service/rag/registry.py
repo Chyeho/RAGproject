@@ -8,6 +8,7 @@ chat.py 懒加载单例改造为线程安全注册表：
 '''
 import threading
 
+from app.service.cache import retrieval_cache
 from app.service.rag.rag_service import RagSummarizeService
 from app.utils.logger_handler import logger
 
@@ -41,5 +42,7 @@ def rebuild() -> bool:
         return False
     with _lock:
         _rag_service = new_service
-    logger.info("[热更新]RAG 链路已按新配置重建生效")
+    # 检索参数（topn / 融合 / 精排）变了，旧检索结果不再适用
+    retrieval_cache.clear()
+    logger.info("[热更新]RAG 链路已按新配置重建生效，检索结果缓存已清空")
     return True

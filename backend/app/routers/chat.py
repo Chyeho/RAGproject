@@ -1,11 +1,14 @@
 '''会话路由：会话 CRUD、消息收发（非流式 / 流式 SSE）、引用来源 citations'''
 import asyncio
+import hashlib
 import json
+import time
 from datetime import datetime
 
 import anyio
 from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
+from langchain_core.messages import AIMessage, HumanMessage
 from pydantic import BaseModel, Field
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -17,7 +20,9 @@ from app.models.chat_conversation import ChatConversation
 from app.models.chat_message import ChatMessage
 from app.models.documents import Document
 from app.models.users import User
-from app.service.history.history_store import delete_chat_history
+from app.service.cache import answer_cache, cache_enabled
+from app.service.history.history_store import delete_chat_history, get_chat_history
+from app.service.observability import bind_trace, get_trace_recorder, record_span
 from app.service.orchestration import get_orchestrator
 from app.utils.logger_handler import logger
 
@@ -198,9 +203,74 @@ async def build_citations_from_docs(docs, session: AsyncSession) -> list[dict]:
 # ======================================================================
 # 流式问答（SSE）
 # ======================================================================
+def _history_fingerprint(messages: list) -> str:
+    """对话历史指纹：多轮答案缓存的 key 组成部分
+
+    多轮答案依赖完整历史，所以历史必须进 key。历史一变（追加一轮问答）fingerprint
+    就变，旧缓存自然不命中——既不会答非所问，也让「刷新页面再问一次」能命中。
+    首轮历史为空时返回空串，key 与改造前完全一致。
+    """
+    if not messages:
+        return ""
+    raw = "\n".join(
+        f"{getattr(m, 'type', '')}:{getattr(m, 'content', '')}" for m in messages
+    )
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
+
+
 def _sse(payload: dict) -> str:
     '''拼一条 SSE 事件：data: {json}\\n\\n（必须双换行，前端按空行切事件）'''
     return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
+# 模型/网络类异常 → 用户可读提示。顺序敏感：先匹配更具体的特征
+_ERROR_RULES: list[tuple[tuple[str, ...], str]] = [
+    (
+        ("incorrect api key", "invalid_api_key", "invalidapikey", "api key provided"),
+        "模型 API Key 无效或未配置：请在 docker/env/.env.dev 中填写 OPENAI_API_KEY（聊天模型）"
+        "与 DASHSCOPE_API_KEY（嵌入/精排），改完后重启后端",
+    ),
+    (
+        ("401", "unauthorized", "authentication"),
+        "模型服务鉴权失败（401）：请检查 docker/env/.env.dev 中的 API Key 是否有效",
+    ),
+    (
+        ("429", "rate limit", "throttl", "quota"),
+        "模型调用超出频率或额度限制，请稍后重试",
+    ),
+    (
+        ("403",),
+        "模型服务拒绝访问（403）：当前 Key 可能没有该模型的调用权限",
+    ),
+    (
+        ("404", "model_not_found", "does not exist"),
+        "模型或接口不存在（404）：请检查 OPENAI_CHAT_MODEL 与 OPENAI_BASE_URL 配置",
+    ),
+    (
+        ("timeout", "timed out"),
+        "模型服务响应超时，请稍后重试；若频繁出现可检查网络或换用更快的模型",
+    ),
+    (
+        ("connection", "connect", "name or service not known", "network", "ssl"),
+        "无法连接模型服务：请检查网络，以及 OPENAI_BASE_URL / Qdrant 地址是否可达",
+    ),
+]
+
+
+def _friendly_error(exc: Exception) -> str:
+    '''把模型厂商的原始报错（常是一大段 JSON）翻译成一句用户能照做的话
+
+    完整堆栈仍由 logger 记录，这里只负责"给用户看什么"。
+    '''
+    raw = str(exc) or exc.__class__.__name__
+    low = raw.lower()
+    for keywords, hint in _ERROR_RULES:
+        if any(k in low for k in keywords):
+            return hint
+    # 兜底：截断，避免把整段 JSON / 堆栈糊到界面上
+    short = raw if len(raw) <= 80 else raw[:80] + "…（完整信息见后端日志）"
+    return f"回答生成失败：{short}"
+
 
 
 async def _save_assistant_message(session: AsyncSession, conversation_id: int,
@@ -265,8 +335,48 @@ async def send_message_stream(
         citations: list[dict] = []
         parts: list[str] = []
         saved = False
+        # 多轮也参与缓存，但 key 带上历史指纹：历史一变即失效，不会答非所问
+        cache_context = _history_fingerprint(get_chat_history(rag_session).messages)
+        use_cache = cache_enabled()
         try:
             async with async_session() as stream_session:
+                # ---------- 命中缓存：直接推送已生成的答案，跳过检索与模型调用 ----------
+                cache_started = time.monotonic()
+                cached = answer_cache.get(req.content, context=cache_context) if use_cache else None
+                if cached:
+                    # 缓存命中同样进 trace：瀑布图上就是一根通栏条，便于对比耗时
+                    trace = get_trace_recorder().start(req.content)
+                    bind_trace(trace)
+                    trace.route = "cache_hit"
+                    trace.route_reason = "命中答案缓存：跳过检索与模型调用"
+                    record_span("缓存命中", cache_started, meta={"source": "answer_cache"})
+
+                    answer = cached.get("answer") or ""
+                    citations = cached.get("citations") or []
+                    yield _sse({"type": "status", "stage": "cache"})
+                    if citations:
+                        yield _sse({"type": "citations", "citations": citations})
+                    yield _sse({"type": "token", "t": answer})
+                    # 补写会话历史，保证后续多轮对话的上下文连续
+                    try:
+                        get_chat_history(rag_session).add_messages([
+                            HumanMessage(content=req.content),
+                            AIMessage(content=answer),
+                        ])
+                    except Exception as e:
+                        logger.warning(f"[缓存]命中后写会话历史失败（不影响回答）：{e}")
+                    saved_msg = await _save_assistant_message(
+                        stream_session, conv_id, answer, citations
+                    )
+                    saved = True
+                    get_trace_recorder().finish(trace, "answer_cache")
+                    yield _sse({"type": "done", "message": msg_to_dict(saved_msg)})
+                    logger.info(
+                        f"[会话]用户{current_user.id}会话(id={conv_id})命中答案缓存，"
+                        f"引用 {len(citations)} 条，kb_version={answer_cache.kb_version}"
+                    )
+                    return
+
                 async for event in get_orchestrator().answer_stream(req.content, rag_session):
                     etype = event.get("type")
                     if etype == "status":
@@ -291,6 +401,11 @@ async def send_message_stream(
                             stream_session, conv_id, answer, citations
                         )
                         saved = True
+                        # 回填缓存：答案非空且不是拒答
+                        # （拒答不缓存：调整阈值或补传文档后应立即生效）
+                        abstained = bool(event.get("trace", {}).get("abstain"))
+                        if use_cache and answer and not abstained:
+                            answer_cache.put(req.content, answer, citations, context=cache_context)
                         yield _sse({"type": "done", "message": msg_to_dict(saved_msg)})
                         logger.info(
                             f"[会话]用户{current_user.id}会话(id={conv_id})流式问答完成，"
@@ -313,8 +428,9 @@ async def send_message_stream(
                         logger.error(f"[会话]中断内容入库失败：{str(e)}", exc_info=True)
             raise
         except Exception as e:
+            # 日志留完整堆栈，前端只给一句可照做的提示（厂商原始 JSON 对用户无意义）
             logger.error(f"[会话]流式回答生成失败：{str(e)}", exc_info=True)
-            yield _sse({"type": "error", "message": f"回答生成失败：{str(e)}"})
+            yield _sse({"type": "error", "message": _friendly_error(e)})
 
     return StreamingResponse(
         event_gen(),

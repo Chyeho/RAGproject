@@ -3,7 +3,7 @@ import hashlib
 import os
 import time
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Query, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from langchain_core.documents import Document as LCDocument
@@ -18,12 +18,13 @@ from app.dependencies import get_current_user, require_permission
 from app.models.document_chunk import DocumentChunk
 from app.models.documents import Document
 from app.models.users import User
+from app.service.cache import clear_kb_caches
 from app.service.rag.retrieval import bm25_retriever, hybrid_enabled
 from app.service.rag.vector_store import VectorStoreService
 from app.utils.config_handler import qdrant_conf
 from app.utils.logger_handler import logger
 from app.utils.path_tool import get_abs_path
-from app.utils.preview_extractor import extract_preview_text
+from app.utils.preview_extractor import extract_preview_text, extract_preview_with_highlight
 
 router = APIRouter(prefix="/api/documents", tags=["documents"])
 
@@ -88,6 +89,9 @@ async def vectorize_document(document_id: int, file_path: str):
                 doc.vectorize_message = str(e)[:500]
                 session.add(doc)
                 await session.commit()
+    finally:
+        # 向量化结束意味着分块已入库：答案/检索缓存可能基于旧索引，统计计数也变了
+        clear_kb_caches()
 
 
 @router.post("/upload")
@@ -151,6 +155,10 @@ async def upload_documents(
         saved.append(doc_to_dict(doc))
         logger.info(f"[文档]用户{current_user.id}上传文件 {f.filename} 成功（id={doc.id}）")
 
+    # 知识库内容变化：答案缓存换版本号、检索与统计缓存清空
+    if saved:
+        clear_kb_caches()
+
     return ok({"list": saved})
 
 
@@ -195,6 +203,7 @@ async def get_documents(
 @router.get("/{document_id}/preview")
 async def preview_document(
     document_id: int,
+    highlight: str | None = Query(None, max_length=500, description="要高亮的引用片段"),
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
@@ -202,16 +211,32 @@ async def preview_document(
 
     pdf/docx/xlsx 必须先解析再取文本，直接按 UTF-8 读文件会得到二进制乱码。
     解析不出内容（扫描件、旧版 doc）时返回空正文 + 提示文案，由前端展示提示。
+
+    传入 `highlight`（引用片段）时额外返回定位结果：命中的话正文会以命中点为中心
+    取窗口（片段可能在文档后段），`highlight.start/end` 是**返回正文内**的下标，
+    前端据此高亮并滚动到该处。
     """
     doc = await session.get(Document, document_id)
     if not doc or not doc.file_path or not os.path.exists(doc.file_path):
         return err(4001, "文档不存在")
 
-    content, notice = await run_in_threadpool(extract_preview_text, doc.file_path)
+    if highlight:
+        content, notice, spot = await run_in_threadpool(
+            extract_preview_with_highlight, doc.file_path, highlight
+        )
+    else:
+        content, notice = await run_in_threadpool(extract_preview_text, doc.file_path)
+        spot = None
+
     if notice:
         logger.info(f"[文档]预览文档(id={document_id})提示：{notice}")
 
-    return ok({**doc_to_dict(doc), "content": content, "previewNotice": notice})
+    return ok({
+        **doc_to_dict(doc),
+        "content": content,
+        "previewNotice": notice,
+        "highlight": spot,
+    })
 
 
 @router.get("/{document_id}/download")
@@ -260,6 +285,9 @@ async def delete_document(
     # 3. 删除物理文件
     if file_path and os.path.exists(file_path):
         os.remove(file_path)
+
+    # 知识库内容变化：避免继续引用已删除文档、检索到已删片段
+    clear_kb_caches()
 
     logger.info(f"[文档]用户{current_user.id}删除文档 {doc.file_name}（id={document_id}）")
     return ok(None, "删除成功")

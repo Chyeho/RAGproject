@@ -3,6 +3,7 @@
 from unittest.mock import patch
 
 from langchain_core.documents import Document
+from langchain_core.messages import AIMessage, HumanMessage
 
 from app.service.agent.simple_react import ReActResult
 from app.service.observability.trace import TraceRecorder
@@ -25,9 +26,11 @@ class FakeReact:
     def __init__(self, result):
         self.result = result
         self.calls = 0
+        self.queries = []
 
     def run(self, query, session_id=None):
         self.calls += 1
+        self.queries.append(query)
         return self.result
 
 
@@ -35,10 +38,16 @@ class FakeRagService:
     def __init__(self):
         self.calls = []
         self.summarize_calls = []
+        self.retrieval_queries = []
 
-    def rag_summarize(self, query, session_id=None):
+    def rag_summarize(self, query, session_id=None, retrieval_query=None):
         self.calls.append((query, session_id))
+        self.retrieval_queries.append(retrieval_query or query)
         return "直调答案", [Document(page_content="直调文档", metadata={"vector_id": "d1"})]
+
+    def rewrite_for_retrieval(self, query, history_messages):
+        """测试里默认不改写；需要验证改写生效时由用例覆盖"""
+        return query
 
     def summarize(self, query, docs, session_id=None, write_history=False):
         self.summarize_calls.append((query, docs, session_id, write_history))
@@ -176,3 +185,72 @@ class TestComplexRoute:
         assert result.documents == []
         assert rag.calls == []
         assert result.trace["answer_source"] == "react_failed"
+
+
+class TestMultiTurnRewrite:
+    '''多轮追问：改写只作用于检索，生成仍用原问题'''
+
+    @staticmethod
+    def _history():
+        class _History:
+            messages = [HumanMessage(content="上海的住宿标准是多少"), AIMessage(content="800 元")]
+        return _History()
+
+    def test_rewritten_query_used_for_retrieval_only(self, tmp_path, monkeypatch):
+        monkeypatch.setitem(hybrid_conf, "ENABLE_HYBRID_ROUTER", True)
+        rag = FakeRagService()
+        rag.rewrite_for_retrieval = lambda query, history: "成都的住宿标准是多少？"
+        orchestrator, _ = _build(tmp_path, router=FakeRouter(DIRECT), rag=rag)
+
+        with patch("app.service.orchestration.hybrid_orchestrator.get_chat_history",
+                   return_value=self._history()):
+            orchestrator.answer("那成都呢", session_id="s1")
+
+        assert rag.retrieval_queries[-1] == "成都的住宿标准是多少？"   # 检索用改写后的问题
+        assert rag.calls[0][0] == "那成都呢"                          # 生成用原问题
+
+    def test_react_gets_rewritten_query(self, tmp_path, monkeypatch):
+        monkeypatch.setitem(hybrid_conf, "ENABLE_HYBRID_ROUTER", True)
+        react = FakeReact(ReActResult(answer="复杂答案"))
+        rag = FakeRagService()
+        rag.rewrite_for_retrieval = lambda query, history: "成都和上海的住宿标准差异"
+        orchestrator, _ = _build(tmp_path, router=FakeRouter(COMPLEX), react=react, rag=rag)
+
+        with patch("app.service.orchestration.hybrid_orchestrator.get_chat_history",
+                   return_value=self._history()):
+            orchestrator.answer("那成都呢", session_id="s1")
+
+        assert react.queries == ["成都和上海的住宿标准差异"]
+
+    def test_first_turn_not_rewritten(self, tmp_path, monkeypatch):
+        monkeypatch.setitem(hybrid_conf, "ENABLE_HYBRID_ROUTER", True)
+        rag = FakeRagService()
+        rag.rewrite_for_retrieval = lambda query, history: "不应被调用"
+        orchestrator, _ = _build(tmp_path, router=FakeRouter(DIRECT), rag=rag)
+
+        class _Empty:
+            messages = []
+
+        with patch("app.service.orchestration.hybrid_orchestrator.get_chat_history",
+                   return_value=_Empty()):
+            orchestrator.answer("那成都呢", session_id="s1")
+
+        assert rag.retrieval_queries[-1] == "那成都呢"
+
+    def test_rewrite_failure_falls_back(self, tmp_path, monkeypatch):
+        '''改写抛异常时不能影响问答：用原问题继续'''
+        monkeypatch.setitem(hybrid_conf, "ENABLE_HYBRID_ROUTER", True)
+        rag = FakeRagService()
+
+        def _boom(query, history):
+            raise RuntimeError("model down")
+
+        rag.rewrite_for_retrieval = _boom
+        orchestrator, _ = _build(tmp_path, router=FakeRouter(DIRECT), rag=rag)
+
+        with patch("app.service.orchestration.hybrid_orchestrator.get_chat_history",
+                   return_value=self._history()):
+            result = orchestrator.answer("那成都呢", session_id="s1")
+
+        assert result.answer == "直调答案"
+        assert rag.retrieval_queries[-1] == "那成都呢"

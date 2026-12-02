@@ -57,6 +57,37 @@
       <el-icon :size="44"><DataLine /></el-icon>
       <p>暂无文档统计数据，请前往知识库上传文档</p>
     </div>
+
+    <!-- ================= 缓存运行指标 ================= -->
+    <div class="cache-card">
+      <div class="chart-head">
+        <span class="chart-title">缓存命中情况</span>
+        <span class="chart-hint">
+          进程内缓存 · 重启归零 · 综合命中率 {{ (cacheStats.overall.hitRate * 100).toFixed(1) }}%
+        </span>
+      </div>
+      <div class="cache-grid">
+        <div v-for="item in cacheStats.list" :key="item.key" class="cache-item">
+          <div class="cache-item-head">
+            <span class="cache-name">{{ item.name }}</span>
+            <span v-if="item.enabled" class="cache-rate">
+              {{ (item.hitRate * 100).toFixed(1) }}%
+            </span>
+            <el-tag v-else size="small" type="info" effect="plain">已关闭</el-tag>
+          </div>
+          <el-progress
+            :percentage="Math.round(item.hitRate * 100)"
+            :stroke-width="6"
+            :show-text="false"
+            :color="item.enabled ? '#2B4FE0' : '#C9CDD4'"
+          />
+          <div class="cache-meta">
+            命中 {{ item.hits }} · 未命中 {{ item.misses }}<br />
+            条目 {{ item.entries }} / {{ item.maxEntries }}
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -64,11 +95,13 @@
 import { ref, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import * as echarts from 'echarts'
 import { DataLine } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
 import {
   getOverview,
   getFileTypeDistribution,
   getDailyTrend,
   getVectorizationStatus,
+  getCacheStats,
 } from '../../api/statistics'
 import { formatFileSize } from '../../utils/format'
 
@@ -78,6 +111,12 @@ const overview = ref({
   totalSize: 0,
   vectorizeSuccess: 0,
   vectorizeFailed: 0,
+})
+
+// 缓存指标：命中率是进程内累计值，服务重启后归零
+const cacheStats = ref({
+  list: [],
+  overall: { hits: 0, misses: 0, hitRate: 0, entries: 0 },
 })
 
 // ---------------- 图表容器 ----------------
@@ -90,18 +129,31 @@ let barChart = null
 let ringChart = null
 
 // 项目蓝紫渐变配色（蓝色为主、低饱和，统一不花哨）
-const BLUE_PALETTE = ['#2B4FE0', '#4155DD', '#5A52D8', '#7450D2', '#8F64DE']
+// 文件类型分类配色：色相拉开（蓝/青/琥珀/红/紫/灰蓝），
+// 保证相邻扇区一眼能分开；首色仍是品牌蓝，整体不跳脱。
+// 原先是一组蓝紫色阶，5 个类型挤在同一色相里几乎看不出区别。
+const CATEGORY_PALETTE = ['#2B4FE0', '#12A594', '#F2A93B', '#E5484D', '#8E4EC6', '#4C6B8A']
 const SUCCESS_BLUE = '#4A52DF'
 const FAILED_GRAY = '#E5E6EB'
 
 onMounted(async () => {
-  const [ov, fileDist, trend, vecStatus] = await Promise.all([
-    getOverview(),
-    getFileTypeDistribution(),
-    getDailyTrend(30),
-    getVectorizationStatus(),
-  ])
+  let data
+  try {
+    data = await Promise.all([
+      getOverview(),
+      getFileTypeDistribution(),
+      getDailyTrend(30),
+      getVectorizationStatus(),
+      getCacheStats(),
+    ])
+  } catch (e) {
+    // 五个接口一次并发，任一失败都提示一次即可，避免弹 5 个相同 toast
+    ElMessage({ type: 'error', message: e.message || '统计数据加载失败', showClose: true, duration: 6000 })
+    return
+  }
+  const [ov, fileDist, trend, vecStatus, caches] = data
   overview.value = ov
+  cacheStats.value = caches
 
   if (ov.totalDocuments > 0) {
     await nextTick()
@@ -135,7 +187,7 @@ function initPie(list) {
       icon: 'circle',
       textStyle: { color: '#86909C', fontSize: 12 },
     },
-    color: BLUE_PALETTE,
+    color: CATEGORY_PALETTE,
     series: [
       {
         name: '文件类型占比',
@@ -370,6 +422,56 @@ function initRing({ success, failed }) {
   font-size: 14px;
 }
 
+/* ------- 缓存运行指标 ------- */
+.cache-card {
+  padding: 18px 24px 20px;
+  background-color: var(--bg-card);
+  border-radius: 8px;
+  box-shadow: var(--shadow-card);
+}
+
+.cache-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 14px;
+}
+
+.cache-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  background-color: var(--bg-page, #f7f8fa);
+  border-radius: 6px;
+}
+
+.cache-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cache-name {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.cache-rate {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-main);
+  font-variant-numeric: tabular-nums;
+}
+
+.cache-meta {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
 /* ------- 窄屏自适应 ------- */
 @media (max-width: 1280px) {
   .stat-cards {
@@ -378,6 +480,10 @@ function initRing({ success, failed }) {
 
   .chart-row-donut {
     grid-template-columns: 1fr;
+  }
+
+  .cache-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 </style>

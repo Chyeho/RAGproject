@@ -31,9 +31,22 @@ query_optimize:
   fuse_then_rerank: false
   mode: 'off'
   multi_query_count: 3
+query_rewrite:
+  # 多轮追问改写：把「那成都呢」补全成可独立检索的问题（只用于检索，生成仍用原问题+历史）
+  # mode=auto 只在「问题较短或含指代词」时改写，always 则有历史就改；改写失败自动回退原问题
+  enabled: true
+  mode: auto
+  max_history_turns: 3
+  max_message_chars: 200
 rerank:
   enabled: true
   local_model: BAAI/bge-reranker-v2-m3
   remote_model: gte-rerank-v2
   top_k: 5
+  # 证据不足时拒答：top1 精排分数低于阈值则不调用模型，直接回固定话术
+  # 仅对「精排成功」的分数生效（降级为 rrf 分数时尺度不同，自动跳过判定）
+  # 0.18 由 scripts/calibrate_abstain.py 标定（29 正 / 25 负，误拒 0% / 拒答 100%）；
+  # 正样本最低 0.1891、负样本最高 0.1790，间隔仅 0.01，语料扩充后应重新标定
+  abstain_enabled: true
+  abstain_min_score: 0.18
 top_k: 5

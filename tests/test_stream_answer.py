@@ -8,6 +8,7 @@
 '''
 import pytest
 from langchain_core.documents import Document
+from langchain_core.messages import AIMessage, HumanMessage
 
 from app.service.agent.simple_react import ReActResult
 from app.service.observability.trace import TraceRecorder
@@ -48,11 +49,19 @@ class FakeRagService:
         for piece in self.pieces:
             yield piece
 
+    # 拒答判定：默认放行（需要拒答行为时由用例覆盖）
+    def evaluate_abstain(self, docs, has_history=False):
+        return None
+
+    # 多轮改写：默认不改写（需要验证改写时由用例覆盖）
+    def rewrite_for_retrieval(self, query, history_messages):
+        return query
+
     # 非流式接口仍保留，防止其它分支误用时报 AttributeError
     def summarize(self, query, docs, session_id=None, write_history=False):
         return "非业务直达答案"
 
-    def rag_summarize(self, query, session_id=None):
+    def rag_summarize(self, query, session_id=None, retrieval_query=None):
         return "直调答案", []
 
 
@@ -141,3 +150,62 @@ async def test_react_failure_falls_back_to_direct_stream(tmp_path):
     assert types[-1] == "done"
     assert events[-1]["answer"] == "直调答案"
     assert events[-1]["trace"]["fallback"] is True
+
+
+@pytest.mark.anyio
+async def test_abstain_short_circuits_generation(tmp_path, monkeypatch):
+    '''证据不足：推空引用 + 固定话术，且不调用生成链（省一次模型调用）'''
+    import app.service.orchestration.hybrid_orchestrator as orch_mod
+    from app.service.rag.rag_service import ABSTAIN_ANSWER
+
+    class _History:
+        messages = []
+        def add_messages(self, messages):
+            pass
+
+    monkeypatch.setattr(orch_mod, "get_chat_history", lambda sid: _History())
+    monkeypatch.setattr(orch_mod, "_write_history", lambda *a, **k: None)
+
+    orch, rag = _build(tmp_path, router=FakeRouter(DIRECT))
+    rag.evaluate_abstain = lambda docs, has_history=False: {
+        "reason": "below_threshold", "score": 0.05, "threshold": 0.2,
+    }
+
+    events = await _collect(orch, "公司的年终奖怎么算")
+    types = [e["type"] for e in events]
+
+    assert types == ["status", "documents", "token", "done"]
+    assert events[1]["documents"] == []
+    assert events[2]["t"] == ABSTAIN_ANSWER
+    assert events[-1]["answer"] == ABSTAIN_ANSWER
+    assert rag.astream_calls == [], "拒答路径不应调用生成链"
+
+
+@pytest.mark.anyio
+async def test_rewritten_query_drives_retrieval_only(tmp_path, monkeypatch):
+    '''多轮追问：检索用改写后的问题，生成仍用原问题，且改写后拒答闸门正常生效'''
+    orch, rag = _build(tmp_path, router=FakeRouter(DIRECT))
+    rag.rewrite_for_retrieval = lambda query, history: "成都的住宿标准是多少？"
+
+    captured = {}
+
+    def _abstain(docs, has_history=False):
+        captured["has_history"] = has_history
+        return None
+
+    rag.evaluate_abstain = _abstain
+
+    class _History:
+        messages = [HumanMessage(content="上海的住宿标准是多少"), AIMessage(content="800 元")]
+
+    monkeypatch.setattr(
+        "app.service.orchestration.hybrid_orchestrator.get_chat_history",
+        lambda sid: _History(),
+    )
+
+    await _collect(orch, "那成都呢")
+
+    assert rag.retrieve_calls == ["成都的住宿标准是多少？"]
+    assert rag.astream_calls[0][0] == "那成都呢"
+    # 改写生效 = 问题已可独立检索，不该再按「有历史」放行闸门
+    assert captured["has_history"] is False

@@ -75,7 +75,8 @@ fi
 
 # 进入 backend 目录并启动
 cd "$BACKEND_DIR"
-echo -e "\033[32m[启动] uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 18000\033[0m"
+echo -e "\033[32m[启动] uv run --frozen uvicorn app.main:app --reload --host 0.0.0.0 --port 18000\033[0m"
 echo "============================================================"
 
-uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 18000
+# --frozen：严格按 uv.lock 执行，不回写锁文件（避免每次启动都把 uv.lock 改脏）
+uv run --frozen uvicorn app.main:app --reload --host 0.0.0.0 --port 18000
