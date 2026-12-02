@@ -9,6 +9,7 @@ Agent 可以先查统计再下结论，且 observation 里保留可追溯的数�
 测试通过 stats_getter 注入假数据，全程离线。
 '''
 import asyncio
+from decimal import Decimal
 
 from sqlalchemy import func
 from sqlmodel import select
@@ -19,6 +20,22 @@ from app.service.agent.tools.tool_registry import ToolResult
 from app.service.cache import stats_cache, stats_cache_enabled
 
 SUPPORTED_METRICS = ("overview", "file_type_distribution")
+
+
+def _jsonable(value):
+    """把 Decimal 等非 JSON 原生类型转成 int / float
+
+    工具结果会进 trace 落盘与 LLM 消息，两者都走 json.dumps；而 SQL 的
+    SUM(file_size) 返回 Decimal，不转换会抛
+    「Object of type Decimal is not JSON serializable」，整次回答直接失败。
+    """
+    if isinstance(value, Decimal):
+        return int(value) if value == value.to_integral_value() else float(value)
+    if isinstance(value, dict):
+        return {k: _jsonable(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_jsonable(v) for v in value]
+    return value
 
 
 def _format_size(total_size: int) -> str:
@@ -36,7 +53,7 @@ async def _query_stats(metric: str) -> dict:
     if stats_cache_enabled():
         cached = stats_cache.get(cache_key)
         if cached is not None:
-            return dict(cached)
+            return _jsonable(dict(cached))
 
     async with async_session() as session:
         if metric == "overview":
@@ -62,7 +79,7 @@ async def _query_stats(metric: str) -> dict:
 
     if stats_cache_enabled():
         stats_cache.set(cache_key, data)
-    return data
+    return _jsonable(data)
 
 
 def build_kb_stats_tool(stats_getter=None):
@@ -82,7 +99,7 @@ def build_kb_stats_tool(stats_getter=None):
             })
 
         try:
-            data = getter(metric)
+            data = _jsonable(getter(metric))
         except Exception as e:
             return ToolResult({"error": "stats_failed", "metric": metric, "detail": str(e)})
 

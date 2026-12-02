@@ -52,6 +52,42 @@ def test_kb_stats_invalid_metric_and_getter_error():
     assert "db down" in failed.observation["detail"]
 
 
+def test_kb_stats_decimal_result_is_json_serializable():
+    '''SQL 的 SUM(file_size) 返回 Decimal，工具结果要能进 trace 与 LLM 消息
+
+    回归点：曾报「回答生成失败：Object of type Decimal is not JSON serializable」，
+    因为 observation 会被 json.dumps 写进 trace 与提示词。
+    '''
+    import json
+    from decimal import Decimal
+
+    result = build_kb_stats_tool(
+        lambda _m: {
+            "totalDocuments": 11,
+            "totalSize": Decimal("494647"),
+            "vectorizeSuccess": 10,
+            "vectorizeFailed": 1,
+        }
+    )({"metric": "overview"})
+
+    json.dumps(result.observation, ensure_ascii=False)  # 不应抛异常
+    assert result.observation["result"]["totalSize"] == 494647
+    assert isinstance(result.observation["result"]["totalSize"], int)
+    assert "483.1 KB" in result.observation["explanation"]
+
+
+def test_kb_stats_decimal_fraction_kept_as_float():
+    '''非整数 Decimal 要转 float，不能悄悄丢小数'''
+    from decimal import Decimal
+
+    result = build_kb_stats_tool(
+        lambda _m: {"totalDocuments": 1, "totalSize": Decimal("1536.5")}
+    )({"metric": "overview"})
+
+    assert result.observation["result"]["totalSize"] == 1536.5
+    assert isinstance(result.observation["result"]["totalSize"], float)
+
+
 def test_react_parser_accepts_kb_stats():
     decision = parse_react_output(
         '{"thought":"查统计","action":"kb_stats","action_input":{"metric":"overview"}}'
