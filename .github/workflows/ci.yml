@@ -45,7 +45,7 @@ jobs:
         run: uv run --frozen python -m pytest ../tests -q -p no:cacheprovider
 
   frontend-build:
-    name: 前端构建（vite build）
+    name: 前端类型检查与构建（vite build）
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -64,6 +64,10 @@ jobs:
 
       - name: 安装依赖
         run: npm ci
+
+      - name: TypeScript 类型检查
+        # 只检查 .ts 模块与类型声明；.vue 单文件组件由 vite build 编译验证
+        run: npm run type-check
 
       - name: 构建
         # vite build 会同时做模板编译与打包，语法/引用错误在这一步暴露

@@ -2,8 +2,8 @@
  * HTTP 错误文案工具：把底层错误翻译成用户能看懂的中文
  *
  * 两类错误来源共用这套文案：
- *  - axios 请求（request.js）：错误对象带 response
- *  - fetch 流式请求（chat.js）：只有 resp.status，或干脆抛 TypeError
+ *  - axios 请求（request.ts）：错误对象带 response
+ *  - fetch 流式请求（chat.ts）：只有 resp.status，或干脆抛 TypeError
  *
  * 判定顺序（重要）：
  *  1. 后端统一响应体的 message / FastAPI 的 detail —— 最贴合业务，优先用；
@@ -16,7 +16,7 @@
 export const BACKEND_HINT = '请确认后端已启动（http://localhost:18000）后重试'
 
 /** HTTP 状态码 → 用户能看懂的中文 */
-export const STATUS_TEXT = {
+export const STATUS_TEXT: Record<number, string> = {
   400: '请求参数有误，请检查后重试',
   401: '登录状态已失效，请重新登录',
   403: '没有权限执行该操作，请联系管理员',
@@ -31,15 +31,22 @@ export const STATUS_TEXT = {
   504: '服务器响应超时，请稍后重试',
 }
 
-/**
- * 根据 HTTP 状态码 + 响应体给出提示
- * @param {number} status HTTP 状态码
- * @param {any} data 已解析的响应体（JSON 对象优先；解析失败传 null）
- */
-export function friendlyHttpMessage(status, data) {
+/** 带 code/message 的错误对象（axios 错误、普通 Error 都可能带） */
+interface CodedError {
+  code?: string | number
+  message?: string
+}
+
+function asCodedError(error: unknown): CodedError | null {
+  return error && typeof error === 'object' ? (error as CodedError) : null
+}
+
+/** 根据 HTTP 状态码 + 响应体给出提示 */
+export function friendlyHttpMessage(status: number, data: unknown): string {
   if (data && typeof data === 'object') {
-    if (typeof data.message === 'string' && data.message) return data.message
-    if (typeof data.detail === 'string' && data.detail) return data.detail
+    const body = data as { message?: unknown; detail?: unknown }
+    if (typeof body.message === 'string' && body.message) return body.message
+    if (typeof body.detail === 'string' && body.detail) return body.detail
   }
 
   const isJsonBody = data !== null && typeof data === 'object'
@@ -50,16 +57,15 @@ export function friendlyHttpMessage(status, data) {
   return STATUS_TEXT[status] || `请求失败（HTTP ${status}）`
 }
 
-/**
- * 请求根本没拿到响应时的提示（断网 / 超时 / 后端未启动）
- * @param {Error} error axios 错误或 fetch 抛出的 TypeError
- */
-export function friendlyNetworkMessage(error) {
-  const raw = String(error?.message || '')
-  if (error?.code === 'ECONNABORTED' || /timeout/i.test(raw)) {
+/** 请求根本没拿到响应时的提示（断网 / 超时 / 后端未启动） */
+export function friendlyNetworkMessage(error: unknown): string {
+  const coded = asCodedError(error)
+  const code = String(coded?.code ?? '')
+  const raw = String(coded?.message ?? '')
+  if (code === 'ECONNABORTED' || /timeout/i.test(raw)) {
     return '请求超时，请稍后重试'
   }
-  if (error?.code === 'ERR_NETWORK' || /network|failed to fetch/i.test(raw)) {
+  if (code === 'ERR_NETWORK' || /network|failed to fetch/i.test(raw)) {
     return `无法连接后端服务，${BACKEND_HINT}`
   }
   return '网络异常，请检查网络连接后重试'

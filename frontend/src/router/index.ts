@@ -1,10 +1,19 @@
 /**
  * 完整路由配置 + 登录/权限守卫
  */
-import { createRouter, createWebHistory } from 'vue-router'
+import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import { hasPermission, isLoggedIn } from '../utils/auth'
+import type { PermissionKey } from '../types/api'
 
-const routes = [
+/** 扩展 vue-router 的 meta 类型，页面与守卫共享 */
+declare module 'vue-router' {
+  interface RouteMeta {
+    title?: string
+    requiresPermission?: PermissionKey
+  }
+}
+
+const routes: RouteRecordRaw[] = [
   {
     path: '/login',
     name: 'Login',

@@ -19,7 +19,7 @@
 
 ### 2.1 项目技术栈
 
-- **前端框架**：Vue 3 + Vite + Element Plus + ECharts + Vue Router + Axios
+- **前端框架**：Vue 3 + Vite + Element Plus + ECharts + Vue Router + Axios + TypeScript（核心模块与共享类型声明）
 - **后端框架**：FastAPI（含认证/会话/文档/统计/设置全部业务接口）
 - **关系型数据库**：MySQL 8.4（SQLModel + aiomysql 异步）
 - **向量数据库**：Qdrant v1.16
@@ -150,19 +150,23 @@ RAGproject_demo/
 │   ├── eval_reports/                    # 评测运行输出（JSON / 报告）
 │   ├── pyproject.toml                   # 项目依赖配置
 │   └── uv.lock
-├── frontend/                            # 前端（Vue 3 + Element Plus + ECharts）
+├── frontend/                            # 前端（Vue 3 + Element Plus + ECharts + TypeScript）
 │   ├── Dockerfile                       # 前端容器构建文件
+│   ├── tsconfig.json                    # TypeScript 严格模式配置（npm run type-check）
 │   └── src/
-│       ├── api/                         # 接口层（axios 请求）
+│       ├── api/                         # 接口层（axios 请求，TypeScript + 泛型返回）
 │       ├── assets/
 │       │   ├── images/                  # Logo 等静态资源
 │       │   └── styles/                  # 全局样式（蓝紫渐变设计变量）
 │       ├── components/                  # 可复用组件
 │       │   └── trace/                   # 链路追踪组件（记录列表 / 阶段耗时瀑布）
 │       ├── layout/                      # 主框架布局（顶部导航 + 侧边菜单 + 内容区）
-│       ├── router/                      # 路由配置 + 登录守卫
-│       ├── utils/                       # 工具模块（登录态 / 格式化 / HTTP 错误文案）
-│       └── views/                       # 页面视图
+│       ├── router/                      # 路由配置 + 登录守卫（TypeScript）
+│       ├── types/                       # 前后端共享类型声明（API 契约条目）
+│       ├── utils/                       # 工具模块（登录态 / 格式化 / HTTP 错误文案，TypeScript）
+│       ├── env.d.ts                     # .vue 与第三方模块类型声明
+│       ├── main.ts                      # 应用入口（TypeScript）
+│       └── views/                       # 页面视图（Vue 单文件组件）
 │           ├── admin/                   # 账号管理页（仅管理员）
 │           ├── chat/                    # Bot 问答页（会话管理 + 引用溯源）
 │           ├── knowledge/               # 知识库页（文档表格 + 上传/预览/删除）
@@ -386,14 +390,32 @@ dense_topn=20       bm25_topn=20
 | Job | 命令 | 作用 |
 |---|---|---|
 | 后端单测（pytest） | `uv sync --frozen` → `uv run --frozen python -m pytest ../tests -q -p no:cacheprovider` | 按锁文件装依赖，跑全部 648 个用例 |
-| 前端构建（vite build） | `npm ci` → `npm run build` | 模板编译 + 打包，语法 / 引用错误在这一步暴露 |
+| 前端类型检查与构建 | `npm ci` → `npm run type-check` → `npm run build` | 严格模式检查 TS 核心模块与共享类型，再做模板编译 + 打包 |
 
+- **前端 TypeScript 范围**：`api/`、`utils/`、`router/`、`main.ts` 已转为 `.ts`，共享类型集中在 `src/types/api.ts`；`.vue` 单文件组件由 `vite build` 编译验证，不纳入 `tsc --noEmit`；
 - **不连外部服务**：测试全 mock（MySQL / Qdrant / DashScope / LLM / Ollama），构建不依赖后端，因此 CI 无需配置 `.env.dev` 或任何 API Key（已实测移除 env 文件后 648 用例仍全绿）；
 - **版本对齐**：Python 3.13（`backend/.python-version`）、Node 22，与本地开发一致；`--frozen` / `npm ci` 严格按锁文件安装，锁文件与清单不一致会直接失败；
 - **不跑评测**：离线评测需真实模型 Key 且耗时，CI 只做「改坏没改坏」的回归；
 - **同分支连续推送**会取消上一轮构建（`concurrency`），也支持在 Actions 页手动触发（`workflow_dispatch`）。
 
 本地等价命令与分层运行方式见 [`tests/README.md`](tests/README.md)。
+
+### 2.11 前端 TypeScript 工程化
+
+为覆盖「前端工程质量」中的 TypeScript 规范使用、组件化架构与性能优化，前端核心模块已完成 TypeScript 化：
+
+| 范围 | 说明 |
+|---|---|
+| `src/api/*.ts` | 9 个接口模块全部 TS 化；`request.ts` 提供泛型 `request.get/post/...`，返回值直接是业务数据类型，不再需要页面自行断言 |
+| `src/utils/*.ts` | 登录态、格式化、HTTP 错误文案、延迟工具全部带参数与返回类型 |
+| `src/router/index.ts` | `RouteRecordRaw[]` 约束路由表，扩展 `RouteMeta` 的 `title` / `requiresPermission` 字段类型 |
+| `src/types/api.ts` | 集中声明统一响应包装、用户与权限、会话消息、引用、文档预览、统计、Trace、评测报告等共享类型 |
+| `src/env.d.ts` | `.vue` 单文件组件与 Element Plus 语言包的类型声明 |
+
+- `tsconfig.json` 开启 `strict`，并纳入 CI：`npm run type-check`（`tsc --noEmit`）与 `npm run build` 双闸门；
+- `.vue` 页面保持单文件组件形态，由 `@vitejs/plugin-vue` 编译，不强行改写模板，改动面可控；
+- 接口类型使用索引签名保留后端新增字段，避免后端增字段导致前端类型检查失败；
+- 性能优化沿用现有实践：接口层统一超时与错误兜底、SSE 流式逐段渲染、缓存命中统计、Vite 构建产物分包提示。
 
 ## 第三章 安装运行指南
 

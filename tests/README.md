@@ -199,9 +199,11 @@ uv run --frozen python -m pytest ../tests -q -p no:cacheprovider
 
 # 前端（工作目录 frontend/）
 npm ci
+npm run type-check   # tsc --noEmit，检查 .ts 核心模块与共享类型
 npm run build
 ```
 
+- 前端类型检查只覆盖 `.ts` 文件与类型声明；`.vue` 单文件组件由 `vite build` 编译验证，不纳入 `tsc --noEmit`；
 - `--frozen` / `npm ci` 表示严格按 `uv.lock` / `package-lock.json` 安装，锁文件与清单不一致直接失败，避免「本地能过、CI 挂」；
 - CI 环境**没有** `docker/env/.env.dev`（含真实 Key 的文件不入库），但 `parse_env_file()` 对缺失文件静默返回空、测试又全 mock 外部依赖，已实测移除该文件后 648 个用例仍全部通过，无需在 workflow 里注入 Key；
 - 两个 job 都不连 MySQL / Qdrant / DashScope，也不跑离线评测（需真实模型 Key 且耗时）；同分支连续推送会取消上一轮，可在 Actions 页手动触发。
