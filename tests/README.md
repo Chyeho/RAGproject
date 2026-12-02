@@ -65,6 +65,7 @@ tests/
 ├── test_agent_tools.py          # Agent 层 · 工具注册
 ├── test_middleware.py           # Agent 层 · 中间件（监控、日志）
 ├── test_react_agent.py          # Agent 层 · ReAct Agent 主体
+├── test_agent_tools_mcp.py      # Agent 层 · kb_stats 工具 / MCP 风格清单 / 工具清单接口 / ReAct 工具回放
 │
 ├── test_rule_router.py          # 混合架构层 · 窄规则路由 + 混合配置加载（P5）
 ├── test_business_intent.py      # 混合架构层 · 非业务问题识别（问候/自我介绍/使用咨询直达）
@@ -94,7 +95,7 @@ tests/
 | **数据/依赖层** | `test_db.py`、`test_dependencies.py`（16 用例） | 连接串与建表、JWT 认证依赖（禁用/软删/无凭证统一 401）与 `require_permission` 拦截（mock 会话） |
 | **服务层** | `test_history_store` ~ `test_citations`、`test_answer_cache`、`test_ttl_cache`、`test_embedding_cache`、`test_retrieval_cache`、`test_cache_jitter`、`test_abstain`、`test_query_rewrite`（18 个，215 用例） | 文件读写与历史文件清理、Qdrant 向量库（P1：uuid5 确定性 ID/metadata 合并）、RAG 链与历史隔离；格式感知分块（P1：22 用例全离线）；检索链路（P2：BM25/RRF/hybrid/精排工厂，P3：查询优化器）；P4：服务注册表单例重建 + 引用同源拼装；答案缓存（TTL/LRU/版本号失效）、通用 TTL 缓存（统计接口）、嵌入向量缓存（查询去重）、检索结果缓存、TTL 抖动（防同时过期）、拒答阈值判定、多轮查询改写（启发式触发/输出清洗/失败回退）、多轮答案缓存（历史指纹） |
 | **路由层** | `test_auth_router.py`、`test_settings_router.py`、`test_admin_users.py`、`test_cache_stats.py`、`test_debug_router.py`、`test_eval_router.py`（43 用例） | FastAPI TestClient + dependency_overrides（不连真实 DB）；认证/改密契约、P4 settings 全参数读写与热更新重建、账号管理鉴权与建号规则、缓存指标聚合（命中率/条目数）与 /api/statistics/cache 契约、/api/debug 链路追踪接口、/api/eval 评测报告接口 |
-| **Agent 层** | `test_agent_tools` ~ `test_react_agent`（3 个，16 用例） | Agent 初始化、工具注册、流式输出 |
+| **Agent 层** | `test_agent_tools` ~ `test_react_agent`、`test_agent_tools_mcp`（4 个，25 用例） | Agent 初始化、工具注册、流式输出；kb_stats 统计工具、MCP 风格工具描述、/api/debug/tools 接口与 ReAct 工具调用回放 |
 | **混合架构层** | `test_rule_router` ~ `test_hybrid_orchestrator`、`test_stream_answer`（9 个，81 用例，P5 新增 / 后补 spans、列表、拒答与改写） | 规则路由（强/弱规则 + 阈值）、非业务问题直达识别、trace 落盘、ReAct JSON 解析、两个工具契约、极简 ReAct 循环（含工具用尽后的收尾总结）、混合编排与降级、流式问答事件序列 |
 | **评测层** | `test_eval_metrics` ~ `test_hybrid_eval`（6 个，95 用例，P0 新增 / EV2 补语料生成 / P5 补 A/B） | 检索指标纯函数、LLM 裁判、评测集构建（样例自包含生成）、v2 语料生成器、评测编排与报告、复杂集筛选/补充与 A/B 对照（全 mock） |
 
@@ -146,7 +147,7 @@ pytest ..\tests\test_history_store.py ..\tests\test_vector_store.py ..\tests\tes
 pytest ..\tests\test_auth_router.py ..\tests\test_settings_router.py ..\tests\test_admin_users.py ..\tests\test_cache_stats.py ..\tests\test_debug_router.py ..\tests\test_eval_router.py -v
 
 # Agent 层
-pytest ..\tests\test_agent_tools.py ..\tests\test_middleware.py ..\tests\test_react_agent.py -v
+pytest ..\tests\test_agent_tools.py ..\tests\test_middleware.py ..\tests\test_react_agent.py ..\tests\test_agent_tools_mcp.py -v
 
 # 混合架构层（P5：路由 / 非业务直达 / trace / ReAct / 工具 / 编排）
 pytest ..\tests\test_rule_router.py ..\tests\test_business_intent.py ..\tests\test_trace.py ..\tests\test_react_parser.py ..\tests\test_rag_search_tool.py ..\tests\test_compare_calc_tool.py ..\tests\test_simple_react.py ..\tests\test_hybrid_orchestrator.py ..\tests\test_stream_answer.py -v
@@ -206,7 +207,7 @@ npm run build
 
 - 前端类型检查只覆盖 `.ts` 文件与类型声明；`.vue` 单文件组件由 `vite build` 编译验证，不纳入 `tsc --noEmit`；
 - `--frozen` / `npm ci` 表示严格按 `uv.lock` / `package-lock.json` 安装，锁文件与清单不一致直接失败，避免「本地能过、CI 挂」；
-- CI 环境**没有** `docker/env/.env.dev`（含真实 Key 的文件不入库），但 `parse_env_file()` 对缺失文件静默返回空、测试又全 mock 外部依赖，已实测移除该文件后 655 个用例仍全部通过，无需在 workflow 里注入 Key；
+- CI 环境**没有** `docker/env/.env.dev`（含真实 Key 的文件不入库），但 `parse_env_file()` 对缺失文件静默返回空、测试又全 mock 外部依赖，已实测移除该文件后 664 个用例仍全部通过，无需在 workflow 里注入 Key；
 - 两个 job 都不连 MySQL / Qdrant / DashScope，也不跑离线评测（需真实模型 Key 且耗时）；同分支连续推送会取消上一轮，可在 Actions 页手动触发。
 
 ## 已知警告说明
@@ -237,7 +238,7 @@ pytest ..\tests\ -q -W "ignore::DeprecationWarning"
 
 ## 当前测试统计
 
-> CI（`.github/workflows/ci.yml`）使用同一套命令在 Ubuntu runner 上做回归；本地已按 CI 命令在**移除 `.env.dev`** 的等价环境下复跑通过（655 passed，16.41s），详见上文「持续集成（CI）中的等价命令」。
+> CI（`.github/workflows/ci.yml`）使用同一套命令在 Ubuntu runner 上做回归；本地已按 CI 命令在**移除 `.env.dev`** 的等价环境下复跑通过（664 passed，16.41s），详见上文「持续集成（CI）中的等价命令」。
 
 ### 标准环境：已启动 Qdrant 容器
 
@@ -247,10 +248,10 @@ pytest ..\tests\ -q -W "ignore::DeprecationWarning"
 platform: win32
 python:   3.13.14（backend/.venv）
 pytest:   9.1.1
-tests:    655 passed, 0 failed
+tests:    664 passed, 0 failed
 ```
 
-输出中的 `1 warning` 为 `protobuf` 库内部告警（见上文「已知警告说明」），不影响测试结果。用例演进：改造前 432 个 → P5 新增 73 个（混合架构层 65 个 + 评测层 8 个）→ 账号管理重构新增 14 个（权限矩阵 6 个、账号管理接口与服务 8 个）并改写认证/依赖用例 → 补 16 个（`audit_log` 与用户表新增字段 7 个、随机密码生成与强度校验 6 个、运行时可写配置路径 3 个）→ 补 2 个（会话历史文件清理）→ 再补 15 个（流式问答事件序列 4 个、答案缓存 11 个）→ 再补 6 个（通用 TTL 缓存）→ 再补 6 个（嵌入向量缓存）→ 再补 7 个（检索结果缓存）→ 再补 4 个（缓存指标接口）→ 再补 6 个（TTL 抖动）→ 再补 10 个（阶段耗时 spans 6 个、链路追踪接口 4 个）→ 再补 12 个（拒答阈值判定 11 个、流式拒答 1 个）→ 再补 5 个（评测中心接口）→ 再补 11 个（引用定位）→ 再补 25 个（多轮查询改写 20 个、编排接入 5 个）→ 再补 4 个（多轮缓存历史指纹）→ 再补 7 个（前端 TypeScript 化不改测试数；多模态 OCR 7 个：格式白名单/表格行还原/图片分块与前缀/预览提示与高亮），当前共 655 个。
+输出中的 `1 warning` 为 `protobuf` 库内部告警（见上文「已知警告说明」），不影响测试结果。用例演进：改造前 432 个 → P5 新增 73 个（混合架构层 65 个 + 评测层 8 个）→ 账号管理重构新增 14 个（权限矩阵 6 个、账号管理接口与服务 8 个）并改写认证/依赖用例 → 补 16 个（`audit_log` 与用户表新增字段 7 个、随机密码生成与强度校验 6 个、运行时可写配置路径 3 个）→ 补 2 个（会话历史文件清理）→ 再补 15 个（流式问答事件序列 4 个、答案缓存 11 个）→ 再补 6 个（通用 TTL 缓存）→ 再补 6 个（嵌入向量缓存）→ 再补 7 个（检索结果缓存）→ 再补 4 个（缓存指标接口）→ 再补 6 个（TTL 抖动）→ 再补 10 个（阶段耗时 spans 6 个、链路追踪接口 4 个）→ 再补 12 个（拒答阈值判定 11 个、流式拒答 1 个）→ 再补 5 个（评测中心接口）→ 再补 11 个（引用定位）→ 再补 25 个（多轮查询改写 20 个、编排接入 5 个）→ 再补 4 个（多轮缓存历史指纹）→ 再补 7 个（前端 TypeScript 化不改测试数；多模态 OCR 7 个：格式白名单/表格行还原/图片分块与前缀/预览提示与高亮）→ 再补 9 个（Agent 工具/MCP：kb_stats 4 个、解析器与 ReAct 回放 2 个、工具描述 1 个、调试接口 2 个），当前共 664 个。
 
 ### 未启动 Qdrant 容器时
 
@@ -266,4 +267,4 @@ docker compose --env-file docker/env/.env.dev up -d qdrant
 docker compose --env-file docker/env/.env.dev ps    # 确认 privrag-qdrant 状态为 Up
 ```
 
-> 全部 655 个用例均通过 mock 隔离外部依赖（MySQL / DashScope / ChatOpenAI / ChatOllama / Ollama / Qdrant），实测 Qdrant 停止时仍全绿（其中评测层 95 个、混合架构层 65 个、P1 分块 22 个、P2/P3 检索链路 69 个、P4 热更新与引用 10 个，见上表「混合架构层」「评测层」「服务层」）。
+> 全部 664 个用例均通过 mock 隔离外部依赖（MySQL / DashScope / ChatOpenAI / ChatOllama / Ollama / Qdrant），实测 Qdrant 停止时仍全绿（其中评测层 95 个、混合架构层 65 个、P1 分块 22 个、P2/P3 检索链路 69 个、P4 热更新与引用 10 个，见上表「混合架构层」「评测层」「服务层」）。

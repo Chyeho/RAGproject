@@ -23,6 +23,10 @@
       </div>
       <div class="toolbar-right">
         <span class="toolbar-hint">仅管理员可见 · 记录含提问原文</span>
+        <el-button :loading="toolsLoading" @click="openTools">
+          <el-icon><Setting /></el-icon>
+          <span>工具清单</span>
+        </el-button>
         <el-button :loading="loading" @click="reload">
           <el-icon><Refresh /></el-icon>
           <span>刷新</span>
@@ -139,6 +143,26 @@
         </template>
       </section>
     </div>
+
+    <!-- MCP 风格工具清单 -->
+    <el-dialog v-model="toolsVisible" title="Agent 工具清单（MCP 风格）" width="760px">
+      <p class="tools-hint">
+        模型每轮从下列函数中选择一个，输出 <code>action</code> 与 <code>action_input</code>；
+        工具返回写入 <code>observation</code>，可在上方 ReAct 步骤中逐步回放。
+      </p>
+      <el-table :data="toolDescriptors" border size="small" max-height="420">
+        <el-table-column prop="name" label="function_call" width="140" />
+        <el-table-column prop="description" label="说明" min-width="240" />
+        <el-table-column label="inputSchema" min-width="300">
+          <template #default="{ row }">
+            <pre class="tool-schema">{{ stringify(row.inputSchema) }}</pre>
+          </template>
+        </el-table-column>
+      </el-table>
+      <template #footer>
+        <el-button @click="toolsVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -150,12 +174,12 @@
  * 页面本身不做任何缓存与重算，全部以后端记录为准。
  */
 import { computed, onMounted, ref } from 'vue'
-import { DataLine, Refresh, Search, WarningFilled } from '@element-plus/icons-vue'
+import { DataLine, Refresh, Search, Setting, WarningFilled } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 
 import TraceList from '../../components/trace/TraceList.vue'
 import TraceWaterfall from '../../components/trace/TraceWaterfall.vue'
-import { getTraceDetail, getTraces } from '../../api/debug'
+import { getAgentTools, getTraceDetail, getTraces } from '../../api/debug'
 
 const records = ref([])
 const detail = ref(null)
@@ -168,6 +192,10 @@ const routeFilter = ref('')
 const page = ref(1)
 const pageSize = ref(20)
 const total = ref(0)
+
+const toolsVisible = ref(false)
+const toolsLoading = ref(false)
+const toolDescriptors = ref([])
 
 const ROUTE_LABEL = {
   rag_direct: 'RAG 直调',
@@ -238,6 +266,20 @@ async function loadDetail(traceId) {
 function turnPage(delta) {
   page.value += delta
   reload()
+}
+
+async function openTools() {
+  toolsVisible.value = true
+  if (toolDescriptors.value.length) return
+  toolsLoading.value = true
+  try {
+    const data = await getAgentTools()
+    toolDescriptors.value = data.list || []
+  } catch (e) {
+    ElMessage.error(e.message || '工具清单加载失败')
+  } finally {
+    toolsLoading.value = false
+  }
 }
 
 onMounted(reload)
@@ -466,6 +508,25 @@ onMounted(reload)
   line-height: 1.6;
   background: #f7f8fa;
   border-radius: 6px;
+  color: var(--text-main);
+}
+
+/* ------- 工具清单 ------- */
+.tools-hint {
+  margin: 0 0 12px;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.tool-schema {
+  margin: 0;
+  max-height: 180px;
+  overflow: auto;
+  font-family: Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
   color: var(--text-main);
 }
 

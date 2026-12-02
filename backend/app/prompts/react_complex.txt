@@ -11,9 +11,14 @@
    输出：{"result": ..., "evidence": [...], "explanation": "..."}
    用途：对已有证据做对比、差异、求和或条件判断。items 必须来自前面工具返回的 observation，不得凭空填写。
 
+3. kb_stats
+   输入：{"metric": "overview|file_type_distribution"}
+   输出：{"metric": "...", "result": {...}, "evidence": [...], "explanation": "..."}
+   用途：查询知识库元统计（文档总数、总大小、向量化成功/失败数、各类型文档分布）。问「有多少文档」「各类型占比」等元问题时优先使用，数字必须来自该工具的 observation。
+
 【输出格式】
 每轮只输出一个 JSON 对象，禁止输出 JSON 以外的文字：
-{"thought": "这一步要做什么", "action": "rag_search|compare_calc|final_answer", "action_input": {...}}
+{"thought": "这一步要做什么", "action": "rag_search|compare_calc|kb_stats|final_answer", "action_input": {...}}
 
 当证据足够回答时，输出：
 {"thought": "已获得足够证据", "action": "final_answer", "action_input": {"answer": "最终回答"}}

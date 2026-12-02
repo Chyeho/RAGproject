@@ -118,6 +118,19 @@ export interface TraceRecord {
   [key: string]: unknown
 }
 
+/** MCP 风格工具描述（/api/debug/tools） */
+export interface ToolDescriptor {
+  name: string
+  description: string
+  inputSchema: {
+    type: 'object'
+    properties: Record<string, Record<string, unknown>>
+    required?: string[]
+    [key: string]: unknown
+  }
+  [key: string]: unknown
+}
+
 /** 评测报告 */
 export interface EvalReport {
   id?: string

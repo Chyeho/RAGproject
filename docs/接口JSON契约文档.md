@@ -93,6 +93,9 @@
 | 账号 | PATCH | `/api/admin/users/{id}` | 是（`account:manage`） | 修改等级 / 启用禁用 |
 | 账号 | POST | `/api/admin/users/{id}/reset-password` | 是（`account:manage`） | 重置密码，返回临时密码一次 |
 | 账号 | DELETE | `/api/admin/users/{id}` | 是（`account:manage`） | 软删除账号 |
+| 调试 | GET | `/api/debug/traces` | 是（admin） | trace 列表（受 `ENABLE_TRACE_API` 控制） |
+| 调试 | GET | `/api/debug/trace/{trace_id}` | 是（admin） | trace 详情（步骤回放） |
+| 调试 | GET | `/api/debug/tools` | 是（admin） | MCP 风格 Agent 工具清单 |
 
 > 问答接口**只提供流式（SSE）**：`POST /api/chat/messages/stream`。响应为 `text/event-stream`，
 > 事件类型见 2.7；原非流式接口 `POST /api/chat/messages` 已删除（避免两套并存的维护成本）。
@@ -467,6 +470,36 @@
 > **`spans` 与日志级别无关，始终落盘**——它是一次问答的阶段耗时（路由判定 / 检索 / 生成 / 缓存命中），用于前端瀑布图。`start_ms` 是相对本次请求开始的偏移，`duration_ms` 是该阶段耗时；某段时间没有任何 span 覆盖（例如提示词组装），瀑布图上会呈现为空隙，这是真实数据，不做补齐。
 >
 > 命中答案缓存时 `route="cache_hit"`、`answer_source="answer_cache"`，只有一个 `缓存命中` span，总耗时通常小于 20ms。
+
+#### 2.9.3 Agent 工具清单（MCP 风格）
+
+`GET /api/debug/tools`
+
+- 需要管理员登录；`ENABLE_TRACE_API=false` 时返回 `4044`（与 trace 接口共用开关）。
+- 返回 `data.list`：每个工具含 `name` / `description` / `inputSchema`（JSON Schema object），对应 MCP `tools/list` 的描述形态；`data.total` 为工具数量。
+
+响应 `data`：
+
+```json
+{
+  "list": [
+    {
+      "name": "kb_stats",
+      "description": "查询知识库元统计（文档总数、大小、向量化状态、文件类型分布）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "metric": {"type": "string", "enum": ["overview", "file_type_distribution"], "default": "overview"}
+        },
+        "required": []
+      }
+    }
+  ],
+  "total": 3
+}
+```
+
+> 工具调用记录不在本接口返回，而在 trace 详情的 `steps[]` 中：`action` 为函数名、`action_input` 为参数、`observation` 为工具返回，对应 MCP `tools/call` 的语义。当前为 MCP 风格封装（沿用现有 JSON 决策协议），未引入 MCP SDK。
 
 ---
 

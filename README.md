@@ -26,7 +26,7 @@
 - **本地大模型服务**：Ollama（本地模式下运行聊天与嵌入模型，支持自动拉取）
 - **ORM**：SQLModel + SQLAlchemy（异步）
 - **AI问答服务框架**：LangChain
-- **测试框架**：pytest + anyio（655 个单元测试，详见 `tests/README.md`）
+- **测试框架**：pytest + anyio（664 个单元测试，详见 `tests/README.md`）
 
 ### 2.2 项目结构
 
@@ -34,7 +34,7 @@
 RAGproject_demo/
 ├── .github/                             # GitHub Actions 工作流
 │   └── workflows/
-│       └── ci.yml                        # CI：推送/PR 自动跑后端 655 单测 + 前端构建
+│       └── ci.yml                        # CI：推送/PR 自动跑后端 664 单测 + 前端构建
 ├── docker/                              # 部署配置（nginx / 环境变量 / 中间件）
 │   ├── env/
 │   │   ├── .env.dev                     # 开发环境变量
@@ -98,6 +98,11 @@ RAGproject_demo/
 │   │   │   ├── agent/                   # Agent 服务
 │   │   │   │   ├── react_agent.py
 │   │   │   │   └── tools/               # Agent 工具与中间件
+│   │   │   │       ├── rag_search_tool.py   # 知识库检索取证
+│   │   │   │       ├── compare_calc_tool.py # 比较/计算纯函数
+│   │   │   │       ├── kb_stats_tool.py     # 知识库统计查询工具
+│   │   │   │       ├── tool_descriptors.py  # MCP 风格工具清单（name/description/inputSchema）
+│   │   │   │       └── tool_registry.py     # 白名单注册 + 超时/异常包装
 │   │   │   ├── cache/                   # 缓存层（答案 / 统计 / 嵌入 / 检索）
 │   │   │   │   ├── __init__.py
 │   │   │   │   ├── answer_cache.py      # 答案缓存（按知识库版本失效）
@@ -185,7 +190,7 @@ RAGproject_demo/
 │   ├── export_tech_doc.py               # 技术文档导出 PDF（md → HTML → 浏览器打印 → 加页码）
 │   ├── calibrate_abstain.py             # 拒答阈值标定（正/负样本扫描，输出推荐值）
 │   └── abstain_samples.json             # 标定样本（29 正 / 25 负）
-├── tests/                               # 单元测试（655 个，运行方式见 tests/README.md）
+├── tests/                               # 单元测试（664 个，运行方式见 tests/README.md）
 ├── docker-compose.yml                   # Docker Compose 编排文件
 ├── .dockerignore                        # Docker 构建忽略规则
 ├── .gitattributes
@@ -289,6 +294,7 @@ dense_topn=20       bm25_topn=20
        [ReAct Agent] 最多 3 轮工具调用 + 1 次收尾总结（总超时 30s，单工具 10s）
              工具：rag_search（检索 + 片段摘要）
                    compare_calc（compare / diff / sum / condition_check）
+                   kb_stats（知识库总览 / 文件类型分布，见 2.13）
              ▼
        成功 → 回答 + 引用来源；失败/超时 → 自动降级 RAG 直调（用户无感）
 ```
@@ -301,7 +307,7 @@ dense_topn=20       bm25_topn=20
 | `ENABLE_REACT_FALLBACK` | `true` | ReAct 失败时是否降级回 RAG 直调 |
 | `ROUTER_RULES_PATH` | `config/router_rules.yml` | 路由规则文件（强/弱规则、权重、阈值） |
 | `LOG_TRACE_LEVEL` | `full` | trace 级别：`off` / `summary` / `full`（full 含每轮 thought/action/observation；阶段耗时 `spans` 始终落盘） |
-| `ENABLE_TRACE_API` | `true` | 是否开放 `/api/debug/traces`（列表）与 `/api/debug/trace/{id}`（回放），**仅 admin** |
+| `ENABLE_TRACE_API` | `true` | 是否开放 `/api/debug/traces`（列表）、`/api/debug/trace/{id}`（回放）与 `/api/debug/tools`（工具清单），**仅 admin** |
 
 > **一键关闭**：设置环境变量 `ENABLE_HYBRID_ROUTER=false`（优先级高于 YAML）或直接改 YAML，即可完全回到纯 RAG 直调，无需改代码。
 
@@ -394,11 +400,11 @@ dense_topn=20       bm25_topn=20
 
 | Job | 命令 | 作用 |
 |---|---|---|
-| 后端单测（pytest） | `uv sync --frozen` → `uv run --frozen python -m pytest ../tests -q -p no:cacheprovider` | 按锁文件装依赖，跑全部 655 个用例 |
+| 后端单测（pytest） | `uv sync --frozen` → `uv run --frozen python -m pytest ../tests -q -p no:cacheprovider` | 按锁文件装依赖，跑全部 664 个用例 |
 | 前端类型检查与构建 | `npm ci` → `npm run type-check` → `npm run build` | 严格模式检查 TS 核心模块与共享类型，再做模板编译 + 打包 |
 
 - **前端 TypeScript 范围**：`api/`、`utils/`、`router/`、`main.ts` 已转为 `.ts`，共享类型集中在 `src/types/api.ts`；`.vue` 单文件组件由 `vite build` 编译验证，不纳入 `tsc --noEmit`；
-- **不连外部服务**：测试全 mock（MySQL / Qdrant / DashScope / LLM / Ollama），构建不依赖后端，因此 CI 无需配置 `.env.dev` 或任何 API Key（已实测移除 env 文件后 655 用例仍全绿）；
+- **不连外部服务**：测试全 mock（MySQL / Qdrant / DashScope / LLM / Ollama），构建不依赖后端，因此 CI 无需配置 `.env.dev` 或任何 API Key（已实测移除 env 文件后 664 用例仍全绿）；
 - **版本对齐**：Python 3.13（`backend/.python-version`）、Node 22，与本地开发一致；`--frozen` / `npm ci` 严格按锁文件安装，锁文件与清单不一致会直接失败；
 - **不跑评测**：离线评测需真实模型 Key 且耗时，CI 只做「改坏没改坏」的回归；
 - **同分支连续推送**会取消上一轮构建（`concurrency`），也支持在 Actions 页手动触发（`workflow_dispatch`）。
@@ -437,6 +443,22 @@ dense_topn=20       bm25_topn=20
 - 完全离线，不需要额外 API Key；配置项见 `backend/app/config/multimodal_config.yml`（开关、图片大小上限、置信度阈值、扫描页上限）；
 - 识别文本与预览共用同一函数，因此点击引用跳转原文时仍能精确高亮命中片段；
 - 演示素材：`docs/demo_assets/差旅报销标准示例.png`（中文表格截图）。
+
+### 2.13 Agent 工具调用与 MCP 风格工具清单
+
+ReAct 复杂通道不是「模型自由发挥」，而是**模型选择函数 → 传参 → 工具取证 → 观察回灌 → 自主结束**的闭环：
+
+| 工具 | 作用 | 关键参数 |
+|---|---|---|
+| `rag_search` | 检索私有知识库片段并生成片段摘要 | `query`、`top_k` |
+| `compare_calc` | 对已有证据做比较/差异/求和/条件判断（纯函数） | `operation`、`items`、`criteria` |
+| `kb_stats` | 查询知识库元统计：文档总数、大小、向量化成功/失败、文件类型分布 | `metric=overview|file_type_distribution` |
+
+- 模型每轮输出一个 JSON 决策：`{"thought": "...", "action": "工具名", "action_input": {...}}`，即 Function Calling 的函数名与参数；
+- `app/service/agent/tools/tool_descriptors.py` 提供 MCP `tools/list` 风格的标准化描述（`name` / `description` / `inputSchema`），管理员可在链路追踪页点击「工具清单」查看；
+- `GET /api/debug/tools` 暴露同一份清单；trace 中每步的 `action` / `action_input` / `observation` 就是完整调用回放，对应 MCP `tools/call` 的语义；
+- 规则路由新增 `kb_stats` 强规则（如「知识库有多少文档」「文档类型分布」），这类元问题会进入 ReAct 通道，用工具数字作答而不是让模型猜；
+- 当前实现是基于现有 JSON 协议的 MCP **风格**封装；若后续接真 MCP Server，只需替换 `tools/call` 的实现，模型决策与 trace 结构可保持不变。
 
 ## 第三章 安装运行指南
 

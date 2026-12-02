@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 
 from app.service.agent.react_parser import ReactDecision, ReactParseError, parse_react_output
 from app.service.agent.tools.compare_calc_tool import build_compare_calc_tool
+from app.service.agent.tools.kb_stats_tool import build_kb_stats_tool
 from app.service.agent.tools.rag_search_tool import build_rag_search_tool
 from app.service.agent.tools.tool_registry import ToolRegistry, ToolResult
 from app.service.history.history_store import get_chat_history
@@ -64,6 +65,7 @@ class SimpleReAct:
         registry = ToolRegistry()
         registry.register("rag_search", build_rag_search_tool())
         registry.register("compare_calc", build_compare_calc_tool())
+        registry.register("kb_stats", build_kb_stats_tool())
         return registry
 
     def _get_model(self):

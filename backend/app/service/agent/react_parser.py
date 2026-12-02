@@ -4,7 +4,7 @@ import json
 import re
 from dataclasses import dataclass
 
-ALLOWED_ACTIONS = ("rag_search", "compare_calc", "final_answer")
+ALLOWED_ACTIONS = ("rag_search", "compare_calc", "kb_stats", "final_answer")
 
 
 @dataclass
