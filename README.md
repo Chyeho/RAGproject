@@ -1,5 +1,7 @@
 # 宸甄 PrivRAG 企业私有知识库问答系统
 
+[![CI](https://github.com/Chyeho/RAGproject/actions/workflows/ci.yml/badge.svg?branch=front_dev)](https://github.com/Chyeho/RAGproject/actions/workflows/ci.yml)
+
 ## 第一章 项目介绍
 
 企业在日常运营中沉淀了大量非结构化内部文档（制度规范、产品手册、培训资料等），传统文件管理与关键词检索方式查阅效率低下；同时通用大模型无法加载企业私有数据，回答易产生幻觉，而直接调用公有大模型接口又存在数据泄密隐患。
