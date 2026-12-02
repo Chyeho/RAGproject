@@ -19,6 +19,7 @@ from app.models.document_chunk import DocumentChunk
 from app.models.documents import Document
 from app.models.users import User
 from app.service.cache import clear_kb_caches
+from app.service.rag.chunking.image_chunker import SUPPORTED_IMAGE_EXTS
 from app.service.rag.retrieval import bm25_retriever, hybrid_enabled
 from app.service.rag.vector_store import VectorStoreService
 from app.utils.config_handler import qdrant_conf
@@ -32,7 +33,8 @@ router = APIRouter(prefix="/api/documents", tags=["documents"])
 MAX_FILE_SIZE = 100 * 1024 * 1024
 MAX_BATCH_SIZE = 125 * 1024 * 1024
 # 允许的文件格式（与前端上传弹窗说明一致）
-ALLOWED_TYPES = {"pdf", "docx", "doc", "txt", "md", "xlsx"}
+# 图片走本地 OCR：识别文字后作为可检索分块入库，原图仍可下载/预览
+ALLOWED_TYPES = {"pdf", "docx", "doc", "txt", "md", "xlsx"} | SUPPORTED_IMAGE_EXTS
 
 DATA_DIR = get_abs_path(qdrant_conf["data_path"])
 

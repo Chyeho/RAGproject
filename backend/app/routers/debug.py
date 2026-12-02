@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends
 from app.core.response import err, ok
 from app.dependencies import require_admin
 from app.models.users import User
+from app.service.agent.tools.tool_descriptors import list_tool_descriptors
 from app.service.observability import get_trace, list_traces
 from app.utils.config_handler import hybrid_conf
 
@@ -30,6 +31,15 @@ async def list_trace_records(
     if not _trace_enabled():
         return err(4044, "调试 trace 接口未开启（hybrid_config.yml 的 ENABLE_TRACE_API）")
     return ok(list_traces(page=page, size=size, keyword=q, route=route))
+
+
+@router.get("/tools")
+async def list_agent_tools(current_user: User = Depends(require_admin)):
+    '''MCP 风格工具清单（名称/描述/JSON Schema），供链路追踪页展示'''
+    if not _trace_enabled():
+        return err(4044, "调试 trace 接口未开启（hybrid_config.yml 的 ENABLE_TRACE_API）")
+    tools = list_tool_descriptors()
+    return ok({"list": tools, "total": len(tools)})
 
 
 @router.get("/trace/{trace_id}")

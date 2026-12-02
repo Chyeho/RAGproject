@@ -34,6 +34,14 @@ def _resolve_dir(path: str) -> str:
     return path if os.path.isabs(path) else get_abs_path(path)
 
 
+# 列表默认展示今天 + 昨天（跨零点时昨天的记录仍在眼前）
+LIST_SCAN_DAYS = 2
+# 详情查询覆盖的天数：必须 >= LIST_SCAN_DAYS，否则「列表看得到、点开说没有」
+DETAIL_SCAN_DAYS = 7
+# 详情在每个文件里倒序最多查多少行，避免超大文件拖慢单条查询
+DETAIL_SCAN_LINES = 2000
+
+
 def _truncate(value, max_chars: int):
     '''递归截断长字符串，避免 trace 记录文档全文'''
     if isinstance(value, str):
@@ -245,23 +253,31 @@ class TraceRecorder:
             logger.warning(f"[trace]落盘失败（不影响请求）：{e}")
 
     def get(self, trace_id: str) -> dict | None:
-        '''按 trace_id 查询：先内存缓存，再扫描当日 JSONL'''
+        '''按 trace_id 查询：先内存缓存，再按「近期多天」倒序扫描 JSONL
+
+        为什么不能只查今天：列表接口会同时展示今天与昨天的记录（跨零点时
+        昨天最后几条仍在眼前），若详情只查当天文件，点开昨天的记录必然报
+        「trace 不存在或已过期」。这里与列表口径对齐，并再多覆盖几天，
+        让历史记录也能回看。
+        '''
         with self._lock:
             if trace_id in self._cache:
                 return self._cache[trace_id]
         if self.log_level == "off":
             return None
-        path = os.path.join(self.trace_dir, f"{datetime.now().strftime('%Y%m%d')}.jsonl")
-        try:
-            with open(path, "r", encoding="utf-8") as f:
-                for line in reversed(f.readlines()):
+        for path in _recent_paths(self.trace_dir, days=DETAIL_SCAN_DAYS):
+            if not os.path.exists(path):
+                continue
+            try:
+                for line in reversed(_tail_lines(path, max_lines=DETAIL_SCAN_LINES)):
+                    line = line.strip()
+                    if not line:
+                        continue
                     data = json.loads(line)
                     if data.get("trace_id") == trace_id:
                         return data
-        except FileNotFoundError:
-            return None
-        except Exception as e:
-            logger.warning(f"[trace]查询失败：{e}")
+            except Exception as e:
+                logger.warning(f"[trace]查询失败 {os.path.basename(path)}：{e}")
         return None
 
 
@@ -280,6 +296,18 @@ def get_trace_recorder() -> TraceRecorder:
 
 def get_trace(trace_id: str) -> dict | None:
     return get_trace_recorder().get(trace_id)
+
+
+def _recent_paths(trace_dir: str, days: int = 2) -> list[str]:
+    '''最近 days 天的 JSONL 路径（新的在前）
+
+    列表与详情共用同一口径，避免出现「列表能看到的记录点开却查不到」。
+    '''
+    today = datetime.now()
+    return [
+        os.path.join(trace_dir, f"{(today - timedelta(days=offset)).strftime('%Y%m%d')}.jsonl")
+        for offset in range(max(1, int(days)))
+    ]
 
 
 def _tail_lines(path: str, max_lines: int = 500) -> list[str]:
@@ -315,11 +343,7 @@ def list_traces(page: int = 1, size: int = 20, keyword: str = "", route: str = "
     if recorder.log_level == "off":
         return {"list": [], "total": 0, "page": page, "size": size}
 
-    today = datetime.now()
-    paths = [
-        os.path.join(recorder.trace_dir, f"{today.strftime('%Y%m%d')}.jsonl"),
-        os.path.join(recorder.trace_dir, f"{(today - timedelta(days=1)).strftime('%Y%m%d')}.jsonl"),
-    ]
+    paths = _recent_paths(recorder.trace_dir, days=LIST_SCAN_DAYS)
 
     rows: list[dict] = []
     for path in paths:

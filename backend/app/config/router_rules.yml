@@ -38,3 +38,10 @@ rules:
     weight: 2
     strong: true
     enabled: true
+
+  - id: kb_stats
+    description: 知识库元统计（交给 kb_stats 工具取证）
+    pattern: '知识库.*(统计|多少|总数|分布)|文档.*(总数|数量|分布)|统计.*文档|向量化.*(成功|失败).*多少'
+    weight: 2
+    strong: true
+    enabled: true

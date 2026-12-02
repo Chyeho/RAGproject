@@ -19,14 +19,14 @@
 
 ### 2.1 项目技术栈
 
-- **前端框架**：Vue 3 + Vite + Element Plus + ECharts + Vue Router + Axios
+- **前端框架**：Vue 3 + Vite + Element Plus + ECharts + Vue Router + Axios + TypeScript（核心模块与共享类型声明）
 - **后端框架**：FastAPI（含认证/会话/文档/统计/设置全部业务接口）
 - **关系型数据库**：MySQL 8.4（SQLModel + aiomysql 异步）
 - **向量数据库**：Qdrant v1.16
 - **本地大模型服务**：Ollama（本地模式下运行聊天与嵌入模型，支持自动拉取）
 - **ORM**：SQLModel + SQLAlchemy（异步）
 - **AI问答服务框架**：LangChain
-- **测试框架**：pytest + anyio（648 个单元测试，详见 `tests/README.md`）
+- **测试框架**：pytest + anyio（668 个单元测试，详见 `tests/README.md`）
 
 ### 2.2 项目结构
 
@@ -34,7 +34,7 @@
 RAGproject_demo/
 ├── .github/                             # GitHub Actions 工作流
 │   └── workflows/
-│       └── ci.yml                        # CI：推送/PR 自动跑后端 648 单测 + 前端构建
+│       └── ci.yml                        # CI：推送/PR 自动跑后端 668 单测 + 前端构建
 ├── docker/                              # 部署配置（nginx / 环境变量 / 中间件）
 │   ├── env/
 │   │   ├── .env.dev                     # 开发环境变量
@@ -53,6 +53,7 @@ RAGproject_demo/
 │   │   ├── config/                      # 业务配置文件目录
 │   │   │   ├── agent_config.yml         # Agent 配置
 │   │   │   ├── cache_config.yml         # 缓存配置
+│   │   │   ├── multimodal_config.yml    # 多模态 OCR 配置（开关/阈值/页数上限）
 │   │   │   ├── prompts_config.yml       # 提示词配置
 │   │   │   ├── qdrant_config.yml        # Qdrant 连接与集合配置
 │   │   │   ├── rag_config.yml           # 模型配置（聊天 / 嵌入，remote / local 分组）
@@ -97,6 +98,11 @@ RAGproject_demo/
 │   │   │   ├── agent/                   # Agent 服务
 │   │   │   │   ├── react_agent.py
 │   │   │   │   └── tools/               # Agent 工具与中间件
+│   │   │   │       ├── rag_search_tool.py   # 知识库检索取证
+│   │   │   │       ├── compare_calc_tool.py # 比较/计算纯函数
+│   │   │   │       ├── kb_stats_tool.py     # 知识库统计查询工具
+│   │   │   │       ├── tool_descriptors.py  # MCP 风格工具清单（name/description/inputSchema）
+│   │   │   │       └── tool_registry.py     # 白名单注册 + 超时/异常包装
 │   │   │   ├── cache/                   # 缓存层（答案 / 统计 / 嵌入 / 检索）
 │   │   │   │   ├── __init__.py
 │   │   │   │   ├── answer_cache.py      # 答案缓存（按知识库版本失效）
@@ -104,6 +110,8 @@ RAGproject_demo/
 │   │   │   │   ├── embedding_cache.py   # 嵌入向量缓存（query 去重）
 │   │   │   │   ├── retrieval_cache.py   # 检索结果缓存（跳过向量库+精排）
 │   │   │   │   └── jitter.py            # TTL 抖动（防同一秒集体过期）
+│   │   │   ├── multimodal/              # 多模态 OCR（离线 RapidOCR）
+│   │   │   │   └── ocr.py               # 图片文字/表格识别 + 结果缓存 + 表格按行还原
 │   │   │   ├── eval/                    # RAG 评测框架
 │   │   │   │   ├── runner.py            # 检索评测运行器（链路组合 / preset）
 │   │   │   │   ├── metrics.py           # HitRate / 召回率等指标
@@ -118,13 +126,14 @@ RAGproject_demo/
 │   │   │   ├── history/                 # 对话历史管理（按会话隔离）
 │   │   │   │   └── history_store.py
 │   │   │   └── rag/                     # RAG 问答核心
-│   │   │       ├── chunking/            # 格式感知分块（pdf/docx/md/xlsx/txt）
+│   │   │       ├── chunking/            # 格式感知分块（pdf/docx/md/xlsx/txt/图片）
 │   │   │       │   ├── strategy.py      # 分块策略入口（按格式分发）
 │   │   │       │   ├── pdf_chunker.py
 │   │   │       │   ├── docx_chunker.py
 │   │   │       │   ├── markdown_chunker.py
 │   │   │       │   ├── excel_chunker.py
-│   │   │       │   └── text_chunker.py
+│   │   │       │   ├── text_chunker.py
+│   │   │       │   └── image_chunker.py # 图片 OCR 识别后分块入库
 │   │   │       ├── retrieval/           # 检索层
 │   │   │       │   ├── bm25_retriever.py    # BM25 稀疏检索
 │   │   │       │   ├── rrf.py               # RRF 融合
@@ -150,19 +159,23 @@ RAGproject_demo/
 │   ├── eval_reports/                    # 评测运行输出（JSON / 报告）
 │   ├── pyproject.toml                   # 项目依赖配置
 │   └── uv.lock
-├── frontend/                            # 前端（Vue 3 + Element Plus + ECharts）
+├── frontend/                            # 前端（Vue 3 + Element Plus + ECharts + TypeScript）
 │   ├── Dockerfile                       # 前端容器构建文件
+│   ├── tsconfig.json                    # TypeScript 严格模式配置（npm run type-check）
 │   └── src/
-│       ├── api/                         # 接口层（axios 请求）
+│       ├── api/                         # 接口层（axios 请求，TypeScript + 泛型返回）
 │       ├── assets/
 │       │   ├── images/                  # Logo 等静态资源
 │       │   └── styles/                  # 全局样式（蓝紫渐变设计变量）
 │       ├── components/                  # 可复用组件
 │       │   └── trace/                   # 链路追踪组件（记录列表 / 阶段耗时瀑布）
 │       ├── layout/                      # 主框架布局（顶部导航 + 侧边菜单 + 内容区）
-│       ├── router/                      # 路由配置 + 登录守卫
-│       ├── utils/                       # 工具模块（登录态 / 格式化 / HTTP 错误文案）
-│       └── views/                       # 页面视图
+│       ├── router/                      # 路由配置 + 登录守卫（TypeScript）
+│       ├── types/                       # 前后端共享类型声明（API 契约条目）
+│       ├── utils/                       # 工具模块（登录态 / 格式化 / HTTP 错误文案，TypeScript）
+│       ├── env.d.ts                     # .vue 与第三方模块类型声明
+│       ├── main.ts                      # 应用入口（TypeScript）
+│       └── views/                       # 页面视图（Vue 单文件组件）
 │           ├── admin/                   # 账号管理页（仅管理员）
 │           ├── chat/                    # Bot 问答页（会话管理 + 引用溯源）
 │           ├── knowledge/               # 知识库页（文档表格 + 上传/预览/删除）
@@ -177,21 +190,27 @@ RAGproject_demo/
 │   ├── export_tech_doc.py               # 技术文档导出 PDF（md → HTML → 浏览器打印 → 加页码）
 │   ├── calibrate_abstain.py             # 拒答阈值标定（正/负样本扫描，输出推荐值）
 │   └── abstain_samples.json             # 标定样本（29 正 / 25 负）
-├── tests/                               # 单元测试（648 个，运行方式见 tests/README.md）
+├── tests/                               # 单元测试（668 个，运行方式见 tests/README.md）
 ├── docker-compose.yml                   # Docker Compose 编排文件
 ├── .dockerignore                        # Docker 构建忽略规则
 ├── .gitattributes
 ├── .gitignore
 ├── docs/                                # 项目开发文档目录
-│   ├── 技术文档.md                       # 项目阶段、期望与部署设计说明
+│   ├── 技术文档.md                       # 项目阶段、创新点说明、期望与部署设计说明
 │   ├── 接口JSON契约文档.md                # 前后端接口契约（联调依据）
 │   ├── 账号管理说明文档.md                 # 角色/等级权限、管理员初始化、账号运维
 │   ├── 常见报错问题解决方案速查.md         # 高频报错与排查速查
+│   ├── 传智杯国赛安排总结.md              # 国赛赛程、提交材料与评分项对照（备赛用）
+│   ├── 演示视频脚本.md                    # 5–8 分钟演示视频分镜、剪辑原则与避坑清单（备赛用）
+│   ├── 演示步骤文字稿.md                  # 录制提词卡：逐步骤操作、口播与自查（备赛用）
+│   ├── 演示旁白配音稿.md                  # AI 配音用纯净旁白：13 段、术语读法与时长对齐（备赛用）
+│   ├── 演示分段录制清单.md                # 分段录制：10 个单元的起止画面、依赖与重录判定（备赛用）
 │   ├── development_docs/                # 各阶段开发执行文档
 │   │   ├── 前后端开发执行文档.md
 │   │   ├── 模型加载双模式改造执行文档.md
 │   │   └── RAG链路升级执行文档.md
 │   ├── demo_corpus/                     # 演示语料（虚构的企业制度文档，用于演示与拒答标定）
+│   ├── demo_assets/                     # 演示素材（中文表格截图，用于多模态 OCR 演示）
 │   └── rag_eval_reports/                # RAG 评测实验报告归档
 │       ├── RAG评测实验总结报告.md
 │       └── RAG评测实验时间线.md
@@ -204,7 +223,7 @@ RAGproject_demo/
 互联网用户 → Nginx(:18080) → Frontend Vue(:13000)  静态页面
                           → Backend API(:18000)  数据处理
                                    ↓
-                          MySQL(:16666→3306)   关系型数据库
+                          MySQL(:16686→3306)   关系型数据库
                           Qdrant(:16333→6333)  向量数据库
                           Ollama(:21434→11434) 本地模型服务（MODEL_MODE=local 时使用）
 ```
@@ -280,6 +299,7 @@ dense_topn=20       bm25_topn=20
        [ReAct Agent] 最多 3 轮工具调用 + 1 次收尾总结（总超时 30s，单工具 10s）
              工具：rag_search（检索 + 片段摘要）
                    compare_calc（compare / diff / sum / condition_check）
+                   kb_stats（知识库总览 / 文件类型分布，见 2.13）
              ▼
        成功 → 回答 + 引用来源；失败/超时 → 自动降级 RAG 直调（用户无感）
 ```
@@ -292,7 +312,7 @@ dense_topn=20       bm25_topn=20
 | `ENABLE_REACT_FALLBACK` | `true` | ReAct 失败时是否降级回 RAG 直调 |
 | `ROUTER_RULES_PATH` | `config/router_rules.yml` | 路由规则文件（强/弱规则、权重、阈值） |
 | `LOG_TRACE_LEVEL` | `full` | trace 级别：`off` / `summary` / `full`（full 含每轮 thought/action/observation；阶段耗时 `spans` 始终落盘） |
-| `ENABLE_TRACE_API` | `true` | 是否开放 `/api/debug/traces`（列表）与 `/api/debug/trace/{id}`（回放），**仅 admin** |
+| `ENABLE_TRACE_API` | `true` | 是否开放 `/api/debug/traces`（列表）、`/api/debug/trace/{id}`（回放）与 `/api/debug/tools`（工具清单），**仅 admin** |
 
 > **一键关闭**：设置环境变量 `ENABLE_HYBRID_ROUTER=false`（优先级高于 YAML）或直接改 YAML，即可完全回到纯 RAG 直调，无需改代码。
 
@@ -385,15 +405,82 @@ dense_topn=20       bm25_topn=20
 
 | Job | 命令 | 作用 |
 |---|---|---|
-| 后端单测（pytest） | `uv sync --frozen` → `uv run --frozen python -m pytest ../tests -q -p no:cacheprovider` | 按锁文件装依赖，跑全部 648 个用例 |
-| 前端构建（vite build） | `npm ci` → `npm run build` | 模板编译 + 打包，语法 / 引用错误在这一步暴露 |
+| 后端单测（pytest） | `uv sync --frozen` → `uv run --frozen python -m pytest ../tests -q -p no:cacheprovider` | 按锁文件装依赖，跑全部 668 个用例 |
+| 前端类型检查与构建 | `npm ci` → `npm run type-check` → `npm run build` | 严格模式检查 TS 核心模块与共享类型，再做模板编译 + 打包 |
 
-- **不连外部服务**：测试全 mock（MySQL / Qdrant / DashScope / LLM / Ollama），构建不依赖后端，因此 CI 无需配置 `.env.dev` 或任何 API Key（已实测移除 env 文件后 648 用例仍全绿）；
+- **前端 TypeScript 范围**：`api/`、`utils/`、`router/`、`main.ts` 已转为 `.ts`，共享类型集中在 `src/types/api.ts`；`.vue` 单文件组件由 `vite build` 编译验证，不纳入 `tsc --noEmit`；
+- **不连外部服务**：测试全 mock（MySQL / Qdrant / DashScope / LLM / Ollama），构建不依赖后端，因此 CI 无需配置 `.env.dev` 或任何 API Key（已实测移除 env 文件后 668 用例仍全绿）；
 - **版本对齐**：Python 3.13（`backend/.python-version`）、Node 22，与本地开发一致；`--frozen` / `npm ci` 严格按锁文件安装，锁文件与清单不一致会直接失败；
 - **不跑评测**：离线评测需真实模型 Key 且耗时，CI 只做「改坏没改坏」的回归；
 - **同分支连续推送**会取消上一轮构建（`concurrency`），也支持在 Actions 页手动触发（`workflow_dispatch`）。
 
 本地等价命令与分层运行方式见 [`tests/README.md`](tests/README.md)。
+
+### 2.11 前端 TypeScript 工程化
+
+为覆盖「前端工程质量」中的 TypeScript 规范使用、组件化架构与性能优化，前端核心模块已完成 TypeScript 化：
+
+| 范围 | 说明 |
+|---|---|
+| `src/api/*.ts` | 9 个接口模块全部 TS 化；`request.ts` 提供泛型 `request.get/post/...`，返回值直接是业务数据类型，不再需要页面自行断言 |
+| `src/utils/*.ts` | 登录态、格式化、HTTP 错误文案、延迟工具全部带参数与返回类型 |
+| `src/router/index.ts` | `RouteRecordRaw[]` 约束路由表，扩展 `RouteMeta` 的 `title` / `requiresPermission` 字段类型 |
+| `src/types/api.ts` | 集中声明统一响应包装、用户与权限、会话消息、引用、文档预览、统计、Trace、评测报告等共享类型 |
+| `src/env.d.ts` | `.vue` 单文件组件与 Element Plus 语言包的类型声明 |
+
+- `tsconfig.json` 开启 `strict`，并纳入 CI：`npm run type-check`（`tsc --noEmit`）与 `npm run build` 双闸门；
+- `.vue` 页面保持单文件组件形态，由 `@vitejs/plugin-vue` 编译，不强行改写模板，改动面可控；
+- 接口类型使用索引签名保留后端新增字段，避免后端增字段导致前端类型检查失败；
+- 性能优化沿用现有实践：接口层统一超时与错误兜底、SSE 流式逐段渲染、缓存命中统计、Vite 构建产物分包提示。
+
+### 2.12 多模态解析（本地 OCR）
+
+在不改动纯文本 RAG 主干的前提下，新增图片输入能力：
+
+| 环节 | 说明 |
+|---|---|
+| 上传 | 知识库页新增 `png/jpg/jpeg/webp/bmp` 格式，上传后走异步向量化 |
+| 识别 | `app/service/multimodal/ocr.py` 使用离线 RapidOCR（中英模型随包），按识别框 y 坐标分行、x 坐标排序，表格截图还原为 `单元格 | 单元格` 形式 |
+| 入库 | `image_chunker.py` 把识别文本按常规 `chunk_size` 切块，章节路径写为 `图片识别 · 文件名`，沿用现有 `[章节]` 嵌入增强与确定性 chunk ID |
+| 预览 | 图片预览直接展示 OCR 正文并提示「图片内容已通过本地 OCR 识别」；扫描件 PDF 在无文本层时也按页 OCR 兜底（最多 3 页） |
+| 缓存 | 同一张图片的识别结果做 LRU 缓存，上传分块与在线预览复用，避免重复识别 |
+
+- 完全离线，不需要额外 API Key；配置项见 `backend/app/config/multimodal_config.yml`（开关、图片大小上限、置信度阈值、扫描页上限）；
+- 识别文本与预览共用同一函数，因此点击引用跳转原文时仍能精确高亮命中片段；
+- 演示素材：`docs/demo_assets/差旅报销标准示例.png`（中文表格截图）。
+
+### 2.13 Agent 工具调用与 MCP 风格工具清单
+
+ReAct 复杂通道不是「模型自由发挥」，而是**模型选择函数 → 传参 → 工具取证 → 观察回灌 → 自主结束**的闭环：
+
+| 工具 | 作用 | 关键参数 |
+|---|---|---|
+| `rag_search` | 检索私有知识库片段并生成片段摘要 | `query`、`top_k` |
+| `compare_calc` | 对已有证据做比较/差异/求和/条件判断（纯函数） | `operation`、`items`、`criteria` |
+| `kb_stats` | 查询知识库元统计：文档总数、大小、向量化成功/失败、文件类型分布 | `metric=overview|file_type_distribution` |
+
+- 模型每轮输出一个 JSON 决策：`{"thought": "...", "action": "工具名", "action_input": {...}}`，即 Function Calling 的函数名与参数；
+- `app/service/agent/tools/tool_descriptors.py` 提供 MCP `tools/list` 风格的标准化描述（`name` / `description` / `inputSchema`），管理员可在链路追踪页点击「工具清单」查看；
+- `GET /api/debug/tools` 暴露同一份清单；trace 中每步的 `action` / `action_input` / `observation` 就是完整调用回放，对应 MCP `tools/call` 的语义；
+- 规则路由新增 `kb_stats` 强规则（如「知识库有多少文档」「文档类型分布」），这类元问题会进入 ReAct 通道，用工具数字作答而不是让模型猜；
+- 当前实现是基于现有 JSON 协议的 MCP **风格**封装；若后续接真 MCP Server，只需替换 `tools/call` 的实现，模型决策与 trace 结构可保持不变。
+
+### 2.14 创新点摘要
+
+完整论述（含「常规做法 → 本项目做法 → 可验证证据」）见 [`docs/技术文档.md`](docs/技术文档.md) 的「创新点说明」章与 [`docs/PrivRAG技术文档.pdf`](docs/PrivRAG技术文档.pdf)。
+
+| 类别 | 创新点 | 一句话差异 |
+|---|---|---|
+| 技术 | 缓存按失效根因分层 | 用知识库版本号 + 对话历史指纹保证正确性，而非只靠 TTL 过期 |
+| 技术 | 拒答阈值语料标定 | 54 条真实样本扫描出 0.18，并识别「精排/RRF 分数不可比」陷阱（`score_source`） |
+| 技术 | 改写与生成解耦 | 改写只作用于检索，生成仍用原问题，避免改写污染答案 |
+| 技术 | 合成前缀 + 三级定位 | 分块注入 `[文档 > 章节]` 提升检索，定位前剔除以保证引用精确高亮 |
+| 技术 | ReAct / RAG 可降级双通道 | 复杂题走 Agent、失败无感降级 RAG；工具调用在 trace 中完整回放 |
+| 技术 | contextvar 零透传可观测 | 埋点失败只丢耗时不影响问答，纯 CSS 瀑布图无图表库依赖 |
+| 技术 | 离线 OCR 旁路 | 不依赖 VLM 授权，本地 RapidOCR 还原表格行结构，可内网部署 |
+| 应用 | 「宁可不答」+ 引用可溯源 | 证据不足直接拒答，引用点开定位原文并高亮，形成可审计闭环 |
+| 应用 | 零外部多模态依赖的私有化 | 一套 compose 起全栈，适配预算有限、数据不出内网的场景 |
+| 应用 | 评测前置 | 改检索参数先跑 260 题 A/B，指标不退化才进默认链路 |
 
 ## 第三章 安装运行指南
 
@@ -597,6 +684,17 @@ OLLAMA_EMBEDDING_MODEL=nomic-embed-text
 
 > **注意**：切换嵌入模型后向量维度会变化，需删除旧 Qdrant collection 并重新入库文档。系统会在 collection 不存在时按新维度自动创建。
 
+##### 多模态 OCR 配置项（`backend/app/config/multimodal_config.yml`，可用同名环境变量覆盖）
+
+| 配置项 | 默认值 | 说明 |
+|--------|--------|------|
+| `ENABLE_IMAGE_OCR` | `true` | 图片 OCR 总开关；关闭后图片不生成可检索分块 |
+| `OCR_MAX_IMAGE_BYTES` | `10485760` | 单张图片处理上限（10 MB） |
+| `OCR_SCORE_THRESHOLD` | `0.5` | 识别置信度阈值，低于该值的文本行丢弃 |
+| `PDF_PREVIEW_OCR_PAGE_LIMIT` | `3` | 扫描件 PDF 在预览时最多 OCR 的页数 |
+
+> OCR 引擎为离线 RapidOCR，不消耗 DashScope 额度，也不需要额外 API Key。
+
 ##### 账号与登录安全变量
 
 | 变量 | 默认值 | 说明 |
@@ -637,7 +735,7 @@ OLLAMA_EMBEDDING_MODEL=nomic-embed-text
 | Nginx 入口 | `18080`（HTTP）/ `18443`（HTTPS） | `80` / `443` | `docker-compose.yml` |
 | Frontend（Vite / 容器） | `13000` | `80` | `frontend/vite.config.js`、`docker-compose.yml` |
 | Backend API | `18000` | `18000` | `backend/Dockerfile`、`scripts/start-backend.*` |
-| MySQL | `16666` | `3306` | `docker/env/.env.dev` → `MYSQL_HOST_PORT` |
+| MySQL | `16686` | `3306` | `docker/env/.env.dev` → `MYSQL_HOST_PORT` |
 | Qdrant HTTP / gRPC | `16333` / `16334` | `6333` / `6334` | `.env.dev` → `QDRANT_HOST_PORT` / `QDRANT_GRPC_HOST_PORT` |
 | Ollama | `21434` | `11434` | `.env.dev` → `OLLAMA_PORT` |
 
