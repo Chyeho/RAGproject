@@ -60,3 +60,45 @@ def test_detail_returns_spans(trace_enabled):
         body = _client().get("/api/debug/trace/t1").json()
 
     assert body["data"]["spans"][0]["name"] == "检索"
+
+
+def test_detail_finds_record_from_yesterday(tmp_path):
+    '''列表会跨天展示记录（今天+昨天），详情必须同样能查到
+
+    回归点：曾出现「列表里点开昨天的记录 → trace 不存在或已过期」，
+    原因是 list_traces 读今天+昨天、get 只读今天。
+    '''
+    import json
+    from datetime import datetime, timedelta
+
+    from app.service.observability import trace as trace_mod
+
+    recorder = trace_mod.TraceRecorder(trace_dir=str(tmp_path), log_level="full")
+    yesterday = datetime.now() - timedelta(days=1)
+    record = {
+        "trace_id": "old-1",
+        "query": "昨天的问题",
+        "route": "rag_direct",
+        "total_ms": 100,
+        "spans": [],
+    }
+    (tmp_path / f"{yesterday.strftime('%Y%m%d')}.jsonl").write_text(
+        json.dumps(record, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+
+    with patch.object(trace_mod, "get_trace_recorder", return_value=recorder):
+        detail = trace_mod.get_trace("old-1")
+        rows = trace_mod.list_traces()
+
+    assert detail is not None, "昨天落盘的 trace 必须能被详情接口查到"
+    assert detail["query"] == "昨天的问题"
+    assert any(item["trace_id"] == "old-1" for item in rows["list"]), "列表与详情口径应一致"
+
+
+def test_detail_returns_none_for_unknown_id(tmp_path):
+    '''确实不存在的 id 仍应返回 None，不能因为多扫几天就误判为存在'''
+    from app.service.observability import trace as trace_mod
+
+    recorder = trace_mod.TraceRecorder(trace_dir=str(tmp_path), log_level="full")
+    with patch.object(trace_mod, "get_trace_recorder", return_value=recorder):
+        assert trace_mod.get_trace("no-such-trace") is None

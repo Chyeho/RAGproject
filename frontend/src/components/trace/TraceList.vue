@@ -63,7 +63,15 @@ function routeBg(route) {
 
 function formatTime(value) {
   if (!value) return ''
-  return String(value).slice(11, 19)
+  const text = String(value)
+  const datePart = text.slice(0, 10) // 2026-12-01
+  const timePart = text.slice(11, 19) // 01:12:26
+  if (datePart.length !== 10 || timePart.length !== 8) return text
+  const now = new Date()
+  const pad = (n) => String(n).padStart(2, '0')
+  const todayStr = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+  // 当天只显示时间；跨天补上 MM-DD，否则昨天的记录看起来和今天一模一样
+  return datePart === todayStr ? timePart : `${datePart.slice(5)} ${timePart.slice(0, 5)}`
 }
 
 function formatMs(ms) {

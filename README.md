@@ -26,7 +26,7 @@
 - **本地大模型服务**：Ollama（本地模式下运行聊天与嵌入模型，支持自动拉取）
 - **ORM**：SQLModel + SQLAlchemy（异步）
 - **AI问答服务框架**：LangChain
-- **测试框架**：pytest + anyio（664 个单元测试，详见 `tests/README.md`）
+- **测试框架**：pytest + anyio（666 个单元测试，详见 `tests/README.md`）
 
 ### 2.2 项目结构
 
@@ -34,7 +34,7 @@
 RAGproject_demo/
 ├── .github/                             # GitHub Actions 工作流
 │   └── workflows/
-│       └── ci.yml                        # CI：推送/PR 自动跑后端 664 单测 + 前端构建
+│       └── ci.yml                        # CI：推送/PR 自动跑后端 666 单测 + 前端构建
 ├── docker/                              # 部署配置（nginx / 环境变量 / 中间件）
 │   ├── env/
 │   │   ├── .env.dev                     # 开发环境变量
@@ -190,7 +190,7 @@ RAGproject_demo/
 │   ├── export_tech_doc.py               # 技术文档导出 PDF（md → HTML → 浏览器打印 → 加页码）
 │   ├── calibrate_abstain.py             # 拒答阈值标定（正/负样本扫描，输出推荐值）
 │   └── abstain_samples.json             # 标定样本（29 正 / 25 负）
-├── tests/                               # 单元测试（664 个，运行方式见 tests/README.md）
+├── tests/                               # 单元测试（666 个，运行方式见 tests/README.md）
 ├── docker-compose.yml                   # Docker Compose 编排文件
 ├── .dockerignore                        # Docker 构建忽略规则
 ├── .gitattributes
@@ -405,11 +405,11 @@ dense_topn=20       bm25_topn=20
 
 | Job | 命令 | 作用 |
 |---|---|---|
-| 后端单测（pytest） | `uv sync --frozen` → `uv run --frozen python -m pytest ../tests -q -p no:cacheprovider` | 按锁文件装依赖，跑全部 664 个用例 |
+| 后端单测（pytest） | `uv sync --frozen` → `uv run --frozen python -m pytest ../tests -q -p no:cacheprovider` | 按锁文件装依赖，跑全部 666 个用例 |
 | 前端类型检查与构建 | `npm ci` → `npm run type-check` → `npm run build` | 严格模式检查 TS 核心模块与共享类型，再做模板编译 + 打包 |
 
 - **前端 TypeScript 范围**：`api/`、`utils/`、`router/`、`main.ts` 已转为 `.ts`，共享类型集中在 `src/types/api.ts`；`.vue` 单文件组件由 `vite build` 编译验证，不纳入 `tsc --noEmit`；
-- **不连外部服务**：测试全 mock（MySQL / Qdrant / DashScope / LLM / Ollama），构建不依赖后端，因此 CI 无需配置 `.env.dev` 或任何 API Key（已实测移除 env 文件后 664 用例仍全绿）；
+- **不连外部服务**：测试全 mock（MySQL / Qdrant / DashScope / LLM / Ollama），构建不依赖后端，因此 CI 无需配置 `.env.dev` 或任何 API Key（已实测移除 env 文件后 666 用例仍全绿）；
 - **版本对齐**：Python 3.13（`backend/.python-version`）、Node 22，与本地开发一致；`--frozen` / `npm ci` 严格按锁文件安装，锁文件与清单不一致会直接失败；
 - **不跑评测**：离线评测需真实模型 Key 且耗时，CI 只做「改坏没改坏」的回归；
 - **同分支连续推送**会取消上一轮构建（`concurrency`），也支持在 Actions 页手动触发（`workflow_dispatch`）。
