@@ -74,9 +74,9 @@
 | 会话 | GET | `/api/chat/conversations/{id}/messages` | 是 | 消息列表 |
 | 会话 | DELETE | `/api/chat/conversations/{id}/messages` | 是 | 清空消息 |
 | 会话 | POST | `/api/chat/messages/stream` | 是 | 发送消息，SSE 流式返回回答 + 引用 |
-| 文档 | POST | `/api/documents/upload` | 是（`knowledge:write`） | 多文件上传（异步向量化） |
+| 文档 | POST | `/api/documents/upload` | 是（`knowledge:write`） | 多文件上传（含图片 OCR；异步向量化） |
 | 文档 | GET | `/api/documents` | 是 | 分页 + 搜索 + 排序 |
-| 文档 | GET | `/api/documents/{id}/preview` | 是 | 纯文本预览（截断 10000 字符；可传 `highlight` 定位引用片段） |
+| 文档 | GET | `/api/documents/{id}/preview` | 是 | 文本/图片 OCR 预览（截断 10000 字符；可传 `highlight` 定位引用片段） |
 | 文档 | GET | `/api/documents/{id}/download` | 是 | 文件流下载 |
 | 文档 | DELETE | `/api/documents/{id}` | 是（`knowledge:write`） | 删除（向量/DB/物理文件三方同步） |
 | 统计 | GET | `/api/statistics/overview` | 是 | 总览统计 |
@@ -486,7 +486,7 @@
 }
 ```
 
-- `type` 取值：`pdf` | `docx` | `doc` | `txt` | `md` | `xlsx`
+- `type` 取值：`pdf` | `docx` | `doc` | `txt` | `md` | `xlsx` | `png` | `jpg` | `jpeg` | `webp` | `bmp`（图片经 OCR 识别后入库）
 - `vectorizeStatus` 取值：`success`（绿色标签） | `failed`（红色标签）
 - `vectorizeMessage`：向量化失败时填写原因，成功为空字符串
 
@@ -496,7 +496,7 @@
 
 > 权限：需 `knowledge:write`（管理员、L2、L3），L1 调用返回 `403 / 3002`。
 
-请求：`multipart/form-data`，字段 `files`（可多文件）。支持格式 `pdf、docx、doc、txt、md、xlsx`；单个文件最大 100MB，批量总大小不超过 125MB。
+请求：`multipart/form-data`，字段 `files`（可多文件）。支持格式 `pdf、docx、doc、txt、md、xlsx、png、jpg、jpeg、webp、bmp`；单个文件最大 100MB，批量总大小不超过 125MB。图片（单张 OCR 上限 10 MB）由离线 RapidOCR 识别为文字后分块入库，识别失败时 `vectorizeStatus=failed` 并在 `vectorizeMessage` 写明原因。
 
 响应 `data`：本次新增的文档对象列表
 
@@ -594,9 +594,9 @@
 | `windowOffset` | `content` 相对全文的起始偏移；命中点在 10000 字符之后时，返回**以命中点为中心的窗口**，此时 `windowOffset > 0` |
 | `totalChars` | 全文（截至 20 万字符扫描上限）长度 |
 
-> 预览由服务端按文件格式解析正文：`txt/md` 按 UTF-8（乱码率高时回退 GB18030）直接读，`pdf/docx/xlsx` 分别用 PyMuPDF / python-docx / openpyxl 提取文本，统一截断到前 10000 字符。
+> 预览由服务端按文件格式解析正文：`txt/md` 按 UTF-8（乱码率高时回退 GB18030）直接读，`pdf/docx/xlsx` 分别用 PyMuPDF / python-docx / openpyxl 提取文本，统一截断到前 10000 字符。图片（png/jpg/jpeg/webp/bmp）由离线 OCR 识别为文本，表格按行还原为 `单元格 | 单元格`；扫描件 PDF 在无文本层时也按页 OCR 兜底（最多 3 页），正文会带 `[图片识别 · 第N页]` 标记。
 >
-> `previewNotice` 为空表示内容完整；非空时是给用户看的提示，此时 `content` 可能为空，例如：扫描件 PDF「未提取到文本内容（可能是扫描件/图片型 PDF），请下载后查看」、旧版 `.doc`「旧版 .doc 格式不支持在线预览，请下载后查看」、内容被截断「内容较长，仅展示前 10000 字符」。完整原文一律走下载接口。
+> `previewNotice` 为空表示内容完整；非空时是给用户看的提示，例如：图片「图片内容已通过本地 OCR 识别（表格按行排列）」、扫描页「扫描页已通过本地 OCR 识别」、内容被截断「内容较长，仅展示前 10000 字符」。识别失败时 `content` 可能为空，例如「图片未识别到文字，请下载后查看」、旧版 `.doc`「旧版 .doc 格式不支持在线预览，请下载后查看」。完整原文一律走下载接口。
 >
 > **定位失败不报错**：`highlight.matched=false` 时 `content` 仍是正常的开头预览，前端提示「未能在预览文本中定位到该片段」。检索片段可能带分块注入的合成前缀（`[文档 > 章节]`）、也可能被截断到 200 字符，服务端会剥离前缀并逐级降级匹配（精确 → 忽略空白 → 前缀），仍失败才判未命中。
 

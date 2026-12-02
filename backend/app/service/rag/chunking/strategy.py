@@ -16,9 +16,10 @@ from app.service.rag.chunking.docx_chunker import chunk_docx
 from app.service.rag.chunking.markdown_chunker import chunk_markdown
 from app.service.rag.chunking.excel_chunker import chunk_excel
 from app.service.rag.chunking.text_chunker import chunk_text
+from app.service.rag.chunking.image_chunker import chunk_image, SUPPORTED_IMAGE_EXTS
 
 # 结构化格式：应用智能切分规则后做嵌入增强（xlsx 按行组、txt 按段落，均不做章节合并）
-STRUCTURED_EXTS = {"pdf", "docx", "doc", "md", "markdown"}
+STRUCTURED_EXTS = {"pdf", "docx", "doc", "md", "markdown"} | SUPPORTED_IMAGE_EXTS
 
 # 智能切分规则默认参数（实际以 qdrant_config.yml 为准，调用时读取以便运行时更新生效）
 _DEFAULT_MAX_CHUNK_SIZE = 800
@@ -40,8 +41,13 @@ def chunk_file(file_path: str) -> list[Document]:
         docs = chunk_excel(file_path)
     elif ext == "txt":
         docs = chunk_text(file_path)
+    elif ext in SUPPORTED_IMAGE_EXTS:
+        docs = chunk_image(file_path)
     else:
-        raise ValueError(f"不支持的文件格式：.{ext}，当前支持 pdf/docx/doc/md/xlsx/txt")
+        raise ValueError(
+            f"不支持的文件格式：.{ext}，当前支持 pdf/docx/doc/md/xlsx/txt/"
+            + "/".join(sorted(SUPPORTED_IMAGE_EXTS))
+        )
 
     if ext in STRUCTURED_EXTS:
         docs = apply_smart_rules(docs)

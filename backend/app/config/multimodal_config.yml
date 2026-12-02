@@ -1,0 +1,11 @@
+# 多模态解析配置（本地 OCR，不依赖外部 API Key）
+# 代码默认值 ← 本 YAML ← 同名环境变量；文件缺失时按默认值运行
+
+# 图片上传是否启用 OCR 识别（关闭后图片仅可预览原始文件，不生成可检索文本）
+ENABLE_IMAGE_OCR: true
+# 单张图片最大处理字节数（超过则拒绝，避免大图占满内存）
+OCR_MAX_IMAGE_BYTES: 10485760
+# RapidOCR 识别置信度阈值，低于该值的文本行丢弃
+OCR_SCORE_THRESHOLD: 0.5
+# 扫描件 PDF 预览时最多 OCR 的页数（防止大文件把预览接口拖住）
+PDF_PREVIEW_OCR_PAGE_LIMIT: 3

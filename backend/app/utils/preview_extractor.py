@@ -9,6 +9,8 @@
 import os
 import re
 
+from app.service.multimodal.ocr import recognize_image_file
+from app.utils.config_handler import multimodal_conf
 from app.utils.logger_handler import logger
 
 # 预览返回的最大字符数（与前端展示上限保持一致）
@@ -22,8 +24,10 @@ WINDOW_BEFORE = 1500
 TEXT_EXTS = {"txt", "md", "markdown"}
 # 需要解析的二进制格式
 PARSED_EXTS = {"pdf", "docx", "xlsx"}
+# 图片：通过本地 OCR 识别为文本后预览
+IMAGE_EXTS = {"png", "jpg", "jpeg", "webp", "bmp"}
 # 支持预览的全部格式
-SUPPORTED_EXTS = TEXT_EXTS | PARSED_EXTS
+SUPPORTED_EXTS = TEXT_EXTS | PARSED_EXTS | IMAGE_EXTS
 
 
 def extract_preview_text(file_path: str, max_chars: int = MAX_CHARS) -> tuple[str, str]:
@@ -37,7 +41,11 @@ def extract_preview_text(file_path: str, max_chars: int = MAX_CHARS) -> tuple[st
     if error:
         return "", error
 
-    return text, (f"内容较长，仅展示前 {max_chars} 字符" if truncated else "")
+    notices = [f"内容较长，仅展示前 {max_chars} 字符"] if truncated else []
+    ocr_notice = _multimodal_notice(file_path, text)
+    if ocr_notice:
+        notices.append(ocr_notice)
+    return text, "；".join(notices)
 
 
 def extract_preview_with_highlight(
@@ -72,14 +80,20 @@ def extract_preview_with_highlight(
     # 未命中：退回普通预览（开头 max_chars），前端会提示「未能定位」
     if start < 0:
         content = text[:max_chars]
-        notice = f"内容较长，仅展示前 {max_chars} 字符" if total > max_chars else ""
-        return content, notice, {**empty, "totalChars": total}
+        notices = [f"内容较长，仅展示前 {max_chars} 字符"] if total > max_chars else []
+        ocr_notice = _multimodal_notice(file_path, text)
+        if ocr_notice:
+            notices.append(ocr_notice)
+        return content, "；".join(notices), {**empty, "totalChars": total}
 
     # 命中落在开头区间：直接展示开头，片段自然在可视范围内
     if start < max_chars:
         content = text[:max_chars]
-        notice = f"内容较长，仅展示前 {max_chars} 字符" if total > max_chars else ""
-        return content, notice, {
+        notices = [f"内容较长，仅展示前 {max_chars} 字符"] if total > max_chars else []
+        ocr_notice = _multimodal_notice(file_path, text)
+        if ocr_notice:
+            notices.append(ocr_notice)
+        return content, "；".join(notices), {
             "matched": True, "start": start, "end": min(end, len(content)),
             "mode": mode, "windowOffset": 0, "totalChars": total,
         }
@@ -87,7 +101,11 @@ def extract_preview_with_highlight(
     # 命中在文档后段：以命中点为中心取窗口，否则用户打开后要滚半天
     window_start = max(0, start - window_before)
     content = text[window_start: window_start + max_chars]
-    return content, f"已定位到命中片段（位于全文第 {start + 1} 字符附近，共 {total} 字符）", {
+    notices = [f"已定位到命中片段（位于全文第 {start + 1} 字符附近，共 {total} 字符）"]
+    ocr_notice = _multimodal_notice(file_path, text)
+    if ocr_notice:
+        notices.append(ocr_notice)
+    return content, "；".join(notices), {
         "matched": True,
         "start": start - window_start,
         "end": min(end - window_start, len(content)),
@@ -111,6 +129,11 @@ def _extract(file_path: str, limit: int) -> tuple[str, str, bool]:
             text, _ = _read_text(file_path, probe)
         elif ext == "pdf":
             text, _ = _read_pdf(file_path, probe)
+            # 扫描件没有文本层：用本地 OCR 逐页识别兜底（只在预览时做，不改入库链路）
+            if not text.strip():
+                text = _ocr_pdf_preview(file_path, probe)
+        elif ext in IMAGE_EXTS:
+            text = recognize_image_file(file_path)
         elif ext == "docx":
             text, _ = _read_docx(file_path, probe)
         elif ext == "xlsx":
@@ -122,15 +145,52 @@ def _extract(file_path: str, limit: int) -> tuple[str, str, bool]:
             return "", f"暂不支持 .{ext or '未知'} 格式在线预览，请下载后查看", False
     except Exception as e:
         logger.warning(f"[文档预览]解析 {os.path.basename(file_path)} 失败：{e}")
+        if ext in IMAGE_EXTS:
+            return "", "图片文字识别失败，请下载后查看", False
         return "", "预览解析失败，请下载后查看", False
 
     text = (text or "").strip()
     if not text:
+        if ext in IMAGE_EXTS:
+            return "", "图片未识别到文字，请下载后查看", False
         if ext == "pdf":
             return "", "未提取到文本内容（可能是扫描件/图片型 PDF），请下载后查看", False
         return "", "该文档未提取到文本内容，请下载后查看", False
 
     return text[:limit], "", len(text) > limit
+
+
+def _ocr_pdf_preview(file_path: str, limit: int) -> str:
+    """扫描件 PDF 预览兜底：渲染前 N 页做 OCR，识别文本带页码标记"""
+    import pymupdf
+
+    from app.service.multimodal.ocr import recognize_image_bytes, ocr_enabled
+
+    if not ocr_enabled():
+        return ""
+    page_limit = int(multimodal_conf.get("PDF_PREVIEW_OCR_PAGE_LIMIT", 3))
+    parts: list[str] = []
+    with pymupdf.open(file_path) as pdf:
+        for index, page in enumerate(pdf):
+            if index >= page_limit:
+                break
+            pixmap = page.get_pixmap(matrix=pymupdf.Matrix(1.5, 1.5), alpha=False)
+            text = recognize_image_bytes(pixmap.tobytes("png")).strip()
+            if text:
+                parts.append(f"[图片识别 · 第{index + 1}页]\n{text}")
+            if sum(len(p) for p in parts) >= limit:
+                break
+    return "\n\n".join(parts)[:limit]
+
+
+def _multimodal_notice(file_path: str, text: str) -> str:
+    """给前端的 OCR 提示：让用户知道正文来自图片识别而非原始文本层"""
+    ext = os.path.splitext(file_path)[1].lower().lstrip(".")
+    if ext in IMAGE_EXTS:
+        return "图片内容已通过本地 OCR 识别（表格按行排列）"
+    if "[图片识别 · 第" in text:
+        return "扫描页已通过本地 OCR 识别"
+    return ""
 
 
 def _locate(text: str, snippet: str) -> tuple[int, int, str]:

@@ -27,6 +27,7 @@ dependencies = [
     "python-multipart>=0.0.31",
     "qdrant-client>=1.19.0",
     "rank-bm25>=0.2.2",
+    "rapidocr-onnxruntime>=1.4.4",
     "sqlalchemy[asyncio]>=2.0.49",
     "sqlmodel>=0.0.38",
     "streamlit>=1.56.0",
@@ -43,6 +44,9 @@ entrypoint = "app.main:app"
 
 [[tool.uv.index]]
 url = "https://mirrors.aliyun.com/pypi/simple/"
+
+[[tool.uv.index]]
+url = "https://pypi.tuna.tsinghua.edu.cn/simple"
 default = true
 
 [build-system]

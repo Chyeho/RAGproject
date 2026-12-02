@@ -115,7 +115,8 @@
       :close-on-click-modal="false"
     >
       <div class="upload-tip">
-        <p>支持文件格式：pdf、docx、doc、txt、md、xlsx</p>
+        <p>支持文件格式：pdf、docx、doc、txt、md、xlsx、png、jpg、jpeg、webp、bmp</p>
+        <p>图片会自动 OCR 识别文字（含表格截图）后入库，可在问答中检索</p>
         <p>单个文件最大 100MB，批量上传总大小不超过 125MB</p>
       </div>
       <el-upload
@@ -292,7 +293,7 @@ onBeforeUnmount(() => {
 const uploadVisible = ref(false)
 const uploading = ref(false)
 const fileList = ref([])
-const acceptTypes = '.pdf,.docx,.doc,.txt,.md,.xlsx'
+const acceptTypes = '.pdf,.docx,.doc,.txt,.md,.xlsx,.png,.jpg,.jpeg,.webp,.bmp'
 const uploadRef = ref(null)
 
 function handleFileChange() {
@@ -304,7 +305,7 @@ function confirmUpload() {
   const files = fileList.value.map((f) => f.raw)
   for (const f of files) {
     const type = getFileType(f.name)
-    const allowed = ['pdf', 'docx', 'doc', 'txt', 'md', 'xlsx'].includes(type)
+    const allowed = ['pdf', 'docx', 'doc', 'txt', 'md', 'xlsx', 'png', 'jpg', 'jpeg', 'webp', 'bmp'].includes(type)
     if (!allowed) {
       ElMessage.error(`文件「${f.name}」格式不支持，仅支持 pdf、docx、doc、txt、md、xlsx`)
       return

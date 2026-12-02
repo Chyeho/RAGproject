@@ -76,6 +76,35 @@ def load_cache_config(config_path: str | None = None, encoding: str = "utf-8") -
             conf[key] = _coerce_env(os.environ[key], default)
     return conf
 
+MULTIMODAL_DEFAULTS = {
+    "ENABLE_IMAGE_OCR": True,             # 图片 OCR 总开关
+    "OCR_MAX_IMAGE_BYTES": 10 * 1024 * 1024,  # 单图处理上限
+    "OCR_SCORE_THRESHOLD": 0.5,           # 识别置信度阈值
+    "PDF_PREVIEW_OCR_PAGE_LIMIT": 3,      # 扫描 PDF 预览 OCR 页数上限
+}
+
+
+def load_multimodal_config(config_path: str | None = None, encoding: str = "utf-8") -> dict:
+    '''加载多模态 OCR 配置：代码默认值 ← YAML ← 同名环境变量
+
+    文件缺失或格式异常时仅使用代码默认值，不阻断应用启动。
+    '''
+    conf = dict(MULTIMODAL_DEFAULTS)
+    path = config_path or get_abs_path("config/multimodal_config.yml")
+    if os.path.exists(path):
+        try:
+            with open(path, "r", encoding=encoding) as f:
+                loaded = yaml.load(f, Loader=yaml.FullLoader) or {}
+            if isinstance(loaded, dict):
+                conf.update({k: loaded[k] for k in MULTIMODAL_DEFAULTS if k in loaded})
+        except Exception:
+            pass
+    for key, default in MULTIMODAL_DEFAULTS.items():
+        if key in os.environ:
+            conf[key] = _coerce_env(os.environ[key], default)
+    return conf
+
+
 def load_retrieval_config(config_path:str | None = None,encoding:str = "utf-8"):
     '''加载检索链路配置信息文件（P2 起 chunk/检索参数收敛于此）
 
@@ -128,6 +157,7 @@ agent_conf      = load_agent_config()
 cache_conf      = load_cache_config()
 retrieval_conf  = load_retrieval_config()
 hybrid_conf     = load_hybrid_config()
+multimodal_conf = load_multimodal_config()
 
 # 模型相关环境变量兜底加载（本地直跑场景）：必须在模块尾部、先于
 # modelFactory.factory 的模块级单例构建执行（factory 导入 rag_conf 时本模块

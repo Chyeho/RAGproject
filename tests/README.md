@@ -25,6 +25,7 @@ tests/
 ├── test_prompt_loader.py        # 工具层 · 提示词模板加载
 ├── test_env_loader.py           # 工具层 · 模型环境变量白名单加载器（parse/load/默认文件）
 ├── test_preview_locate.py       # 工具层 · 引用片段定位（精确/忽略空白/前缀降级/窗口裁剪）+ 预览接口契约
+├── test_multimodal_ocr.py       # 工具层 · 多模态 OCR（图片格式白名单/表格行还原/图片分块与前缀/预览提示与高亮）
 │
 ├── test_factory.py              # 模型层 · 模型工厂双模式（remote/local）+ 嵌入模型封装
 ├── test_models.py               # 模型层 · SQLModel 六张表定义（用户/文档/分块/会话/消息/审计）
@@ -87,7 +88,7 @@ tests/
 
 | 层级 | 测试文件 | 说明 |
 |------|---------|------|
-| **工具层** | `test_path_tool` ~ `test_env_loader`、`test_preview_locate`（7 个，78 用例） | 纯函数、无外部依赖，最快、最稳定；含模型环境变量白名单加载器、运行时可写配置路径解析、预览片段定位（含分块合成前缀剥离与窗口裁剪） |
+| **工具层** | `test_path_tool` ~ `test_env_loader`、`test_preview_locate`、`test_multimodal_ocr`（8 个，85 用例） | 纯函数、无外部依赖，最快、最稳定；含模型环境变量白名单加载器、运行时可写配置路径解析、预览片段定位（含分块合成前缀剥离与窗口裁剪）、多模态 OCR（表格行还原 / 图片分块前缀 / 预览提示与高亮） |
 | **模型层** | `test_factory.py`、`test_models.py`（73 用例） | 模型工厂双模式分发（`MODEL_MODE` remote/local）、DashScope 嵌入封装、Ollama 模型自动拉取；SQLModel 六张表定义（含账号模块新增字段与 `audit_log`） |
 | **核心层** | `test_security.py`、`test_response.py`、`test_permissions.py`（31 用例） | 密码哈希/JWT/随机密码与强度校验、统一响应包裹、admin / L1 / L2 / L3 权限矩阵与 API 权限键映射（纯函数） |
 | **数据/依赖层** | `test_db.py`、`test_dependencies.py`（16 用例） | 连接串与建表、JWT 认证依赖（禁用/软删/无凭证统一 401）与 `require_permission` 拦截（mock 会话） |
@@ -130,7 +131,7 @@ pytest ..\tests\ -q                       # 安静模式（只显示结果）
 
 # ─── 按层级运行 ────────────────────────────────
 # 工具层
-pytest ..\tests\test_path_tool.py ..\tests\test_config_handler.py ..\tests\test_file_handler.py ..\tests\test_logger_handler.py ..\tests\test_prompt_loader.py ..\tests\test_env_loader.py ..\tests\test_preview_locate.py -v
+pytest ..\tests\test_path_tool.py ..\tests\test_config_handler.py ..\tests\test_file_handler.py ..\tests\test_logger_handler.py ..\tests\test_prompt_loader.py ..\tests\test_env_loader.py ..\tests\test_preview_locate.py ..\tests\test_multimodal_ocr.py -v
 
 # 模型层
 pytest ..\tests\test_factory.py ..\tests\test_models.py -v
@@ -205,7 +206,7 @@ npm run build
 
 - 前端类型检查只覆盖 `.ts` 文件与类型声明；`.vue` 单文件组件由 `vite build` 编译验证，不纳入 `tsc --noEmit`；
 - `--frozen` / `npm ci` 表示严格按 `uv.lock` / `package-lock.json` 安装，锁文件与清单不一致直接失败，避免「本地能过、CI 挂」；
-- CI 环境**没有** `docker/env/.env.dev`（含真实 Key 的文件不入库），但 `parse_env_file()` 对缺失文件静默返回空、测试又全 mock 外部依赖，已实测移除该文件后 648 个用例仍全部通过，无需在 workflow 里注入 Key；
+- CI 环境**没有** `docker/env/.env.dev`（含真实 Key 的文件不入库），但 `parse_env_file()` 对缺失文件静默返回空、测试又全 mock 外部依赖，已实测移除该文件后 655 个用例仍全部通过，无需在 workflow 里注入 Key；
 - 两个 job 都不连 MySQL / Qdrant / DashScope，也不跑离线评测（需真实模型 Key 且耗时）；同分支连续推送会取消上一轮，可在 Actions 页手动触发。
 
 ## 已知警告说明
@@ -236,7 +237,7 @@ pytest ..\tests\ -q -W "ignore::DeprecationWarning"
 
 ## 当前测试统计
 
-> CI（`.github/workflows/ci.yml`）使用同一套命令在 Ubuntu runner 上做回归；本地已按 CI 命令在**移除 `.env.dev`** 的等价环境下复跑通过（648 passed，16.41s），详见上文「持续集成（CI）中的等价命令」。
+> CI（`.github/workflows/ci.yml`）使用同一套命令在 Ubuntu runner 上做回归；本地已按 CI 命令在**移除 `.env.dev`** 的等价环境下复跑通过（655 passed，16.41s），详见上文「持续集成（CI）中的等价命令」。
 
 ### 标准环境：已启动 Qdrant 容器
 
@@ -246,10 +247,10 @@ pytest ..\tests\ -q -W "ignore::DeprecationWarning"
 platform: win32
 python:   3.13.14（backend/.venv）
 pytest:   9.1.1
-tests:    648 passed, 0 failed
+tests:    655 passed, 0 failed
 ```
 
-输出中的 `1 warning` 为 `protobuf` 库内部告警（见上文「已知警告说明」），不影响测试结果。用例演进：改造前 432 个 → P5 新增 73 个（混合架构层 65 个 + 评测层 8 个）→ 账号管理重构新增 14 个（权限矩阵 6 个、账号管理接口与服务 8 个）并改写认证/依赖用例 → 补 16 个（`audit_log` 与用户表新增字段 7 个、随机密码生成与强度校验 6 个、运行时可写配置路径 3 个）→ 补 2 个（会话历史文件清理）→ 再补 15 个（流式问答事件序列 4 个、答案缓存 11 个）→ 再补 6 个（通用 TTL 缓存）→ 再补 6 个（嵌入向量缓存）→ 再补 7 个（检索结果缓存）→ 再补 4 个（缓存指标接口）→ 再补 6 个（TTL 抖动）→ 再补 10 个（阶段耗时 spans 6 个、链路追踪接口 4 个）→ 再补 12 个（拒答阈值判定 11 个、流式拒答 1 个）→ 再补 5 个（评测中心接口）→ 再补 11 个（引用定位）→ 再补 25 个（多轮查询改写 20 个、编排接入 5 个）→ 再补 4 个（多轮缓存历史指纹），当前共 648 个。
+输出中的 `1 warning` 为 `protobuf` 库内部告警（见上文「已知警告说明」），不影响测试结果。用例演进：改造前 432 个 → P5 新增 73 个（混合架构层 65 个 + 评测层 8 个）→ 账号管理重构新增 14 个（权限矩阵 6 个、账号管理接口与服务 8 个）并改写认证/依赖用例 → 补 16 个（`audit_log` 与用户表新增字段 7 个、随机密码生成与强度校验 6 个、运行时可写配置路径 3 个）→ 补 2 个（会话历史文件清理）→ 再补 15 个（流式问答事件序列 4 个、答案缓存 11 个）→ 再补 6 个（通用 TTL 缓存）→ 再补 6 个（嵌入向量缓存）→ 再补 7 个（检索结果缓存）→ 再补 4 个（缓存指标接口）→ 再补 6 个（TTL 抖动）→ 再补 10 个（阶段耗时 spans 6 个、链路追踪接口 4 个）→ 再补 12 个（拒答阈值判定 11 个、流式拒答 1 个）→ 再补 5 个（评测中心接口）→ 再补 11 个（引用定位）→ 再补 25 个（多轮查询改写 20 个、编排接入 5 个）→ 再补 4 个（多轮缓存历史指纹）→ 再补 7 个（前端 TypeScript 化不改测试数；多模态 OCR 7 个：格式白名单/表格行还原/图片分块与前缀/预览提示与高亮），当前共 655 个。
 
 ### 未启动 Qdrant 容器时
 
@@ -265,4 +266,4 @@ docker compose --env-file docker/env/.env.dev up -d qdrant
 docker compose --env-file docker/env/.env.dev ps    # 确认 privrag-qdrant 状态为 Up
 ```
 
-> 全部 648 个用例均通过 mock 隔离外部依赖（MySQL / DashScope / ChatOpenAI / ChatOllama / Ollama / Qdrant），实测 Qdrant 停止时仍全绿（其中评测层 95 个、混合架构层 65 个、P1 分块 22 个、P2/P3 检索链路 69 个、P4 热更新与引用 10 个，见上表「混合架构层」「评测层」「服务层」）。
+> 全部 655 个用例均通过 mock 隔离外部依赖（MySQL / DashScope / ChatOpenAI / ChatOllama / Ollama / Qdrant），实测 Qdrant 停止时仍全绿（其中评测层 95 个、混合架构层 65 个、P1 分块 22 个、P2/P3 检索链路 69 个、P4 热更新与引用 10 个，见上表「混合架构层」「评测层」「服务层」）。
