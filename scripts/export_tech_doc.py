@@ -64,9 +64,9 @@ body {
 .cover table { width: 78%; border-collapse: collapse; font-size: 10pt; }
 .cover th, .cover td { border: none; border-bottom: 1px solid #e5e7eb; padding: 8px 4px; text-align: left; }
 .cover th { width: 96px; color: #6b7280; font-weight: 400; }
-h2 { font-size: 14pt; margin: 22px 0 10px; padding-bottom: 6px; border-bottom: 1.5px solid #dfe3e8; color: #111827; page-break-after: avoid; }
-h3 { font-size: 12pt; margin: 16px 0 8px; color: #1f2937; page-break-after: avoid; }
-h4 { font-size: 11pt; margin: 12px 0 6px; color: #374151; page-break-after: avoid; }
+h2 { font-size: 14pt; margin: 22px 0 10px; padding-bottom: 6px; border-bottom: 1.5px solid #dfe3e8; color: #111827; page-break-after: avoid; break-after: avoid; }
+h3 { font-size: 12pt; margin: 16px 0 8px; color: #1f2937; page-break-after: avoid; break-after: avoid; }
+h4 { font-size: 11pt; margin: 12px 0 6px; color: #374151; page-break-after: avoid; break-after: avoid; }
 p { margin: 6px 0; text-align: justify; }
 ol, ul { margin: 6px 0 10px; padding-left: 1.7em; }
 li { margin: 5px 0; }
@@ -268,7 +268,7 @@ def build_html(md_text: str, title: str = "PrivRAG 技术文档") -> str:
   <div class="sub">宸甄企业私有知识库问答系统</div>
   <div class="rule"></div>
   <table>
-    <tr><th>文档类型</th><td>技术文档（阶段进展 / 项目期望 / 容器化部署）</td></tr>
+    <tr><th>文档类型</th><td>技术文档（阶段进展 / 创新点说明 / 项目期望 / 容器化部署）</td></tr>
     <tr><th>版本</th><td>v1.0</td></tr>
     <tr><th>生成日期</th><td>{today}</td></tr>
     <tr><th>代码仓库</th><td>github.com/Chyeho/RAGproject（分支 front_dev）</td></tr>
