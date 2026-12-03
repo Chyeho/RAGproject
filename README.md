@@ -188,7 +188,7 @@ RAGproject_demo/
 ├── scripts/                             # 启动与工具脚本
 │   ├── start-backend.ps1                # Windows 后端一键启动脚本
 │   ├── start-backend.sh                 # Linux 后端一键启动脚本
-│   ├── export_tech_doc.py               # 技术文档导出 PDF（md → HTML → 浏览器打印 → 加页码）
+│   ├── export_tech_doc.py               # 把技术文档.md 导出为 PDF（开发过程版备用，非对外提交版）
 │   ├── calibrate_abstain.py             # 拒答阈值标定（正/负样本扫描，输出推荐值）
 │   └── abstain_samples.json             # 标定样本（29 正 / 25 负）
 ├── tests/                               # 单元测试（668 个，运行方式见 tests/README.md）
@@ -208,7 +208,7 @@ RAGproject_demo/
 │   │   ├── 3_RAG+ReAct混合架构改造执行文档.md
 │   │   └── 4_账号管理模块重构执行文档.md
 │   ├── rag_eval_reports/                # RAG 评测实验报告归档
-│   └── PrivRAG技术文档.pdf               # 技术文档导出物（提交/评审用，由脚本生成）
+│   └── PrivRAG技术文档.pdf               # 完整版技术文档（23 页，提交/评审用）
 └── README.md
 ```
 
